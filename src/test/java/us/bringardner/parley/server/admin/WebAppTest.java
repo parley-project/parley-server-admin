@@ -151,6 +151,15 @@ class WebAppTest {
 	void aServerFromAnotherModuleIsDescribedTheSameWay() throws Exception {
 		JsonNode d = JSON.readTree(get("/api/servers/IrcServer").body());
 		assertTrue(d.get("settings").size() > 5, "IrcServer says what its settings are: " + d);
+		// its own settings come with the ones every server has, and the admin knows none of them by name
+		java.util.Set<String> keys = new java.util.HashSet<>();
+		for (JsonNode s : d.get("settings")) {
+			keys.add(s.get("key").asText());
+		}
+		for (String own : new String[] { "password", "numeric005", "links", "linkRetry", "linkRetryMax", "linkCompression" }) {
+			assertTrue(keys.stream().anyMatch(k -> k.endsWith("." + own)), "IrcServer describes its " + own + " setting: " + keys);
+		}
+		assertTrue(keys.stream().anyMatch(k -> k.endsWith(".port")), "and the port every server has: " + keys);
 	}
 
 	@Test
