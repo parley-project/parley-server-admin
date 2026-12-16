@@ -12,8 +12,8 @@ import us.bringardner.parley.server.admin.SetupStore;
 
 /**
  * Gives the application the list of servers it can install and the place it keeps what is installed, unless they were
- * put in the context already. The place is the folder named by the system property {@value #FOLDER_PROPERTY}, or
- * {@code .parley-server-admin} in the home folder of the user that runs the application.
+ * put in the context already. The place is the folder named by the context parameter or the system property
+ * {@value #FOLDER_PROPERTY}, or {@code .parley-server-admin} in the home folder of the user that runs the application.
  */
 public class AdminContextListener implements ServletContextListener {
 
@@ -28,7 +28,12 @@ public class AdminContextListener implements ServletContextListener {
 		}
 		if (context.getAttribute(SetupStore.ATTRIBUTE) == null) {
 			try {
-				String folder = System.getProperty(FOLDER_PROPERTY);
+				// a context parameter first (Tomcat sets one in the application's context file, with no restart), then the
+				// system property
+				String folder = context.getInitParameter(FOLDER_PROPERTY);
+				if (folder == null || folder.trim().isEmpty()) {
+					folder = System.getProperty(FOLDER_PROPERTY);
+				}
 				if (folder == null || folder.trim().isEmpty()) {
 					folder = System.getProperty("user.home") + "/.parley-server-admin";
 				}
