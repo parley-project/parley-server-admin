@@ -1,8 +1,11 @@
 package us.bringardner.parley.server.admin;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
@@ -113,5 +116,39 @@ class SetupStoreTest {
 		Setup s = new SetupStore(folder).get("abc");
 		assertEquals("old one", s.getName());
 		assertEquals("", s.getGroup());
+	}
+
+	@Test
+	void aDeletedServerIsGoneWithItsSettingsFile() throws IOException {
+		SetupStore store = new SetupStore(folder);
+		Setup keep = store.create("FtpServer", "keep", Map.of("a", "1"));
+		Setup gone = store.create("FtpServer", "gone", Map.of("a", "2"));
+
+		assertTrue(store.delete(gone.getId()));
+		assertFalse(store.delete(gone.getId()), "a second delete finds nothing");
+
+		List<Setup> list = new SetupStore(folder).list();
+		assertEquals(1, list.size());
+		assertEquals(keep.getId(), list.get(0).getId());
+		assertFalse(folder.getChild(gone.getId() + ".properties").exists());
+		assertTrue(folder.getChild(keep.getId() + ".properties").exists());
+	}
+
+	@Test
+	void aGroupWithServersInItIsNotDeleted() throws IOException {
+		SetupStore store = new SetupStore(folder);
+		Group g = store.createGroup("Mail", Map.of("x", "1"));
+		Setup member = store.create("FtpServer", "ftp one", g.getId(), Map.of());
+
+		IllegalStateException e = assertThrows(IllegalStateException.class, () -> store.deleteGroup(g.getId()));
+		assertTrue(e.getMessage().contains("ftp one"), e.getMessage());
+		assertNotNull(store.getGroup(g.getId()), "nothing was removed");
+
+		// once the server is gone the group goes, with its settings file
+		assertTrue(store.delete(member.getId()));
+		assertTrue(store.deleteGroup(g.getId()));
+		assertFalse(store.deleteGroup(g.getId()));
+		assertEquals(0, new SetupStore(folder).listGroups().size());
+		assertFalse(folder.getChild(g.getId() + ".properties").exists());
 	}
 }

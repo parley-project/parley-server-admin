@@ -21,6 +21,8 @@ main { max-width: 46em; margin: 2em auto; padding: 0 1em; }
 .card input[type=text], .card input[type=number] { width: 100%; padding: .5em; font: inherit; background: var(--field); color: var(--field-text); border: 1px solid var(--accent); border-radius: 4px; }
 .actions { display: flex; gap: .8em; align-items: center; margin: 1.2em 0 0; }
 .actions .cancel { margin-left: auto; }
+button.danger { margin-left: auto; }
+.actions button.danger + .cancel { margin-left: 0; }
 a.button { display: inline-block; padding: .45em 1em; border: 1px solid var(--accent); border-radius: 4px; text-decoration: none; color: inherit; }
 .flash { margin: 0 0 1em; padding: .6em .9em; border: 1px solid var(--accent); border-radius: 6px; background: var(--field); color: var(--field-text); }
 .steps { display: flex; gap: .5em; list-style: none; margin: 0 0 1.2em; padding: 0; flex-wrap: wrap; }

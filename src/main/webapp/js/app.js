@@ -777,6 +777,33 @@
 		}).catch(function (e) { problem('It could not be saved: ' + e.message); $('saveGroup').disabled = false; });
 	}
 
+	function deleteSetup() {
+		if (!current) { return; }
+		var name = current.name.value || 'this server';
+		if (!window.confirm('Delete ' + name + '? Its settings are removed and this can\u2019t be undone.')) { return; }
+		flash('');
+		problem('');
+		api('DELETE', 'setups/' + encodeURIComponent(current.id)).then(function (r) {
+			if (r.status !== 204) { throw new Error('The server answered ' + r.status); }
+			location.hash = '#/';
+			flash(name + ' is deleted.');
+		}).catch(function (e) { problem('It could not be deleted: ' + e.message); });
+	}
+
+	function deleteGroup() {
+		if (!currentGroup) { return; }
+		var name = currentGroup.name.value || 'this group';
+		if (!window.confirm('Delete the group ' + name + '? Its shared settings are removed and this can\u2019t be undone.')) { return; }
+		flash('');
+		problem('');
+		api('DELETE', 'groups/' + encodeURIComponent(currentGroup.id)).then(function (r) {
+			if (r.status === 409) { problem(r.data.message + '. Move or delete them first.'); return; }
+			if (r.status !== 204) { throw new Error('The server answered ' + r.status); }
+			location.hash = '#/';
+			flash('The group ' + name + ' is deleted.');
+		}).catch(function (e) { problem('It could not be deleted: ' + e.message); });
+	}
+
 	function addGroup() {
 		var name = $('newGroup').value.trim();
 		if (!name) { problem('A group needs a name.'); return; }
@@ -808,6 +835,8 @@
 	$('back').addEventListener('click', back);
 	$('save').addEventListener('click', save);
 	$('saveGroup').addEventListener('click', saveGroup);
+	$('deleteSetup').addEventListener('click', deleteSetup);
+	$('deleteGroup').addEventListener('click', deleteGroup);
 	$('addGroup').addEventListener('click', addGroup);
 	$('newGroup').addEventListener('keydown', function (e) { if (e.key === 'Enter') { addGroup(); } });
 	$('name').addEventListener('keydown', function (e) { if (e.key === 'Enter') { next(); } });

@@ -137,6 +137,68 @@ public class SetupStore {
 		}
 	}
 
+	/**
+	 * Take an installed server away: its line in the index and its settings file.
+	 *
+	 * @return false if there is no server with that id
+	 */
+	public synchronized boolean delete(String id) {
+		try {
+			List<String[]> index = readIndex();
+			for (int i = 0; i < index.size(); i++) {
+				if (index.get(i)[0].equals(id)) {
+					index.remove(i);
+					writeIndex(index);
+					removeValues(id);
+					return true;
+				}
+			}
+			return false;
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
+	/**
+	 * Take a group away. A group that still has servers in it is not deleted, because that would change the settings
+	 * of every one of them.
+	 *
+	 * @return false if there is no group with that id
+	 * @throws IllegalStateException naming the servers that are still in it
+	 */
+	public synchronized boolean deleteGroup(String id) {
+		try {
+			List<String[]> groups = readGroups();
+			for (int i = 0; i < groups.size(); i++) {
+				if (groups.get(i)[0].equals(id)) {
+					List<String> members = new ArrayList<>();
+					for (Setup s : list()) {
+						if (s.getGroup().equals(id)) {
+							members.add(s.getName());
+						}
+					}
+					if (!members.isEmpty()) {
+						throw new IllegalStateException("The group still has servers in it: " + String.join(", ", members));
+					}
+					groups.remove(i);
+					writeGroups(groups);
+					removeValues(id);
+					return true;
+				}
+			}
+			return false;
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
+	private void removeValues(String id) throws IOException {
+		FileSource file = folder.getChild(id + ".properties");
+		if (file.exists() && !file.delete()) {
+			throw new IOException("Can't delete " + file);
+		}
+	}
+
 	/** @return every group, in the order they were made */
 	public synchronized List<Group> listGroups() {
 		try {

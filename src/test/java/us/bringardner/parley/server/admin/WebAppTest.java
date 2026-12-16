@@ -432,4 +432,27 @@ class WebAppTest {
 		assertEquals(201, made.statusCode(), made.body());
 		assertEquals(value, JSON.readTree(get("/api/setups/" + idOf(made)).body()).get("values").get(key).asText());
 	}
+
+	@Test
+	void aServerAndAGroupAreDeletedButNotAGroupWithServersInIt() throws Exception {
+		Response g = send("POST", "/api/groups", "{\"name\":\"Mail\"}");
+		assertEquals(201, g.statusCode(), g.body());
+		String groupId = idOf(g);
+		Response s = send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"group\":\"" + groupId + "\",\"settings\":{}}");
+		assertEquals(201, s.statusCode(), s.body());
+		String setupId = idOf(s);
+
+		Response refused = send("DELETE", "/api/groups/" + groupId, "");
+		assertEquals(409, refused.statusCode(), refused.body());
+		assertEquals("first", JSON.readTree(refused.body()).get("members").get(0).asText());
+		assertEquals(200, get("/api/groups/" + groupId).statusCode(), "the group is still there");
+
+		assertEquals(204, send("DELETE", "/api/setups/" + setupId, "").statusCode());
+		assertEquals(404, send("DELETE", "/api/setups/" + setupId, "").statusCode());
+		assertEquals(404, get("/api/setups/" + setupId).statusCode());
+
+		assertEquals(204, send("DELETE", "/api/groups/" + groupId, "").statusCode());
+		assertEquals(404, send("DELETE", "/api/groups/" + groupId, "").statusCode());
+		assertEquals(404, get("/api/groups/" + groupId).statusCode());
+	}
 }

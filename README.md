@@ -30,3 +30,7 @@ From Eclipse, run `DevServer` (in the tests) as a Java Application with the proj
 ## Ports
 
 A server's own port is one of its settings. More ports are the server's `listeners` setting, shown as a table (Ports) with Add, Edit and Remove: a name, a port, and optionally an address, TLS, the most connections at once, whether the server can run without the port, and how soon to try again. They are saved with the other settings, in the form the server reads (`name=tls,port=8883,secure=true;name=lan,port=2121`), and opened when the server is next started.
+
+## Deleting
+
+"Delete this server" on a server's page removes it and its settings after a confirmation. "Delete this group" on a group's page does the same for the group, but only when no server is in it; the page names the ones that are, and you move or delete them first.

@@ -39,6 +39,9 @@ import us.bringardner.parley.server.admin.SetupStore;
  * <li>{@code GET groups/<uuid>}: {@code {"id","name","values":{bare key:value},"members":[{"id","name","kind"}],
  * "settings":[...]}}, the settings being the ones the members' servers have, each once, with the members it applies
  * to</li>
+ * <li>{@code DELETE setups/<uuid>}: 204, or 404</li>
+ * <li>{@code DELETE groups/<uuid>}: 204, 404, or 409 with {@code {"message","members":[names]}} while servers are
+ * still in the group</li>
  * <li>{@code PUT groups/<uuid>}, body {@code {"name","settings"}}: the shared settings are checked by each member's
  * server; 200, or 422. Without {@code settings} it only renames.</li>
  * </ul>
@@ -133,6 +136,37 @@ public class ApiServlet extends HttpServlet {
 		} else {
 			res.sendError(404);
 		}
+	}
+
+	@Override
+	protected void doDelete(HttpServletRequest req, HttpServletResponse res) throws IOException {
+		String[] p = path(req);
+		if (p.length == 2 && p[0].equals("setups")) {
+			if (!store().delete(p[1])) {
+				res.sendError(404);
+				return;
+			}
+		} else if (p.length == 2 && p[0].equals("groups")) {
+			try {
+				if (!store().deleteGroup(p[1])) {
+					res.sendError(404);
+					return;
+				}
+			} catch (IllegalStateException e) {
+				List<String> members = new ArrayList<>();
+				for (Setup s : store().list()) {
+					if (s.getGroup().equals(p[1])) {
+						members.add(s.getName());
+					}
+				}
+				send(res, 409, Map.of("message", e.getMessage(), "members", members));
+				return;
+			}
+		} else {
+			res.sendError(404);
+			return;
+		}
+		res.setStatus(204);
 	}
 
 	@Override
