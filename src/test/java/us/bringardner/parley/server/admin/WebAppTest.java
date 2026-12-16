@@ -142,11 +142,12 @@ class WebAppTest {
 	@Test
 	void theServersThatModulesListAreOfferedByDefault() throws Exception {
 		JsonNode servers = new ObjectMapper().readTree(get("/api/servers").body()).get("servers");
-		boolean found = false;
+		java.util.Set<String> ids = new java.util.HashSet<>();
 		for (JsonNode s : servers) {
-			found |= s.get("id").asText().equals("SampleServer");
+			ids.add(s.get("id").asText());
 		}
-		assertTrue(found, "SampleServer is in the test's META-INF/services: " + servers);
+		assertTrue(ids.contains("SampleServer"), "SampleServer is in the test's META-INF/services: " + servers);
+		assertTrue(ids.contains("IrcServer"), "IrcServer is in parley-irc's META-INF/services: " + servers);
 	}
 
 	@Test
