@@ -178,18 +178,88 @@
 		return out;
 	}
 
+	// The group choice, with a way to make a group and to rename the chosen one without leaving the page. A group is
+	// made or renamed at once; which group a server is in is kept when the server is.
 	function groupSelect(selected) {
 		var wrap = make('div', null, 'setting');
 		var label = make('label', 'Group');
 		label.setAttribute('for', 'groupSel');
+		var row = make('div', null, 'groupRow');
 		var select = make('select');
 		select.id = 'groupSel';
-		select.appendChild(new Option('No group', ''));
-		groups.forEach(function (g) { select.appendChild(new Option(g.name, g.id)); });
-		select.value = selected || '';
+		var add = make('button', 'New group\u2026');
+		add.type = 'button';
+		var rename = make('button', 'Rename\u2026');
+		rename.type = 'button';
+		row.appendChild(select);
+		row.appendChild(add);
+		row.appendChild(rename);
+		var edit = make('div', null, 'groupRow');
+		edit.hidden = true;
+		var name = make('input');
+		name.type = 'text';
+		name.autocomplete = 'off';
+		name.setAttribute('aria-label', 'Group name');
+		var ok = make('button', 'Add');
+		ok.type = 'button';
+		var cancel = make('button', 'Cancel');
+		cancel.type = 'button';
+		edit.appendChild(name);
+		edit.appendChild(ok);
+		edit.appendChild(cancel);
+		var bad = make('p', '', 'field-problem');
+		bad.hidden = true;
+		var mode = '';
+
+		function fill(chosen) {
+			select.textContent = '';
+			select.appendChild(new Option('No group', ''));
+			groups.forEach(function (g) { select.appendChild(new Option(g.name, g.id)); });
+			select.value = chosen || '';
+			if (select.value !== (chosen || '')) { select.value = ''; }
+			rename.disabled = !select.value;
+		}
+		function open(m) {
+			mode = m;
+			bad.hidden = true;
+			edit.hidden = false;
+			ok.textContent = m === 'add' ? 'Add' : 'Save';
+			name.value = m === 'add' ? '' : select.options[select.selectedIndex].text;
+			name.focus();
+			name.select();
+		}
+		function close() { mode = ''; edit.hidden = true; bad.hidden = true; }
+		function done() {
+			var text = name.value.trim();
+			if (!text) { bad.textContent = 'A group needs a name.'; bad.hidden = false; return; }
+			var request = mode === 'add'
+				? api('POST', 'groups', { name: text })
+				: api('PUT', 'groups/' + encodeURIComponent(select.value), { name: text });
+			request.then(function (r) {
+				if (r.status !== 201 && r.status !== 200) {
+					bad.textContent = r.data && r.data.problems ? describeProblems(r.data.problems) : 'The server answered ' + r.status;
+					bad.hidden = false;
+					return;
+				}
+				var chosen = r.data.id;
+				return loadGroups().then(function () { fill(chosen); close(); });
+			}).catch(function (e) { bad.textContent = e.message; bad.hidden = false; });
+		}
+		add.addEventListener('click', function () { open('add'); });
+		rename.addEventListener('click', function () { if (select.value) { open('rename'); } });
+		ok.addEventListener('click', done);
+		cancel.addEventListener('click', close);
+		name.addEventListener('keydown', function (e) {
+			if (e.key === 'Enter') { e.preventDefault(); done(); }
+			if (e.key === 'Escape') { close(); }
+		});
+		select.addEventListener('change', function () { rename.disabled = !select.value; if (mode === 'rename') { close(); } });
+		fill(selected);
 		wrap.appendChild(label);
-		wrap.appendChild(select);
-		wrap.appendChild(make('p', 'A group\u2019s servers share the settings given to the group.', 'help'));
+		wrap.appendChild(row);
+		wrap.appendChild(edit);
+		wrap.appendChild(bad);
+		wrap.appendChild(make('p', 'A group\u2019s servers share the settings given to the group. A new or renamed group is saved at once; which group a server is in is saved with the server.', 'help'));
 		return { element: wrap, value: function () { return select.value; } };
 	}
 

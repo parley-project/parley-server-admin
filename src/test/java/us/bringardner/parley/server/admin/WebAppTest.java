@@ -302,10 +302,15 @@ class WebAppTest {
 		// a group's value reaches every member that has the setting
 		Response saved = send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"port\":\"7000\"}}");
 		assertEquals(200, saved.statusCode(), saved.body());
+		// a rename alone leaves the shared settings as they are
+		assertEquals(200, send("PUT", "/api/groups/" + group, "{\"name\":\"Suite two\"}").statusCode());
+		JsonNode renamed = JSON.readTree(get("/api/groups/" + group).body());
+		assertEquals("Suite two", renamed.get("name").asText());
+		assertEquals("7000", renamed.get("values").get("port").asText());
 		JsonNode one = JSON.readTree(get("/api/setups/" + a).body());
 		assertEquals("7000", one.get("inherited").get(key).asText());
 		assertEquals(0, one.get("values").size(), "the member keeps nothing of its own");
-		assertEquals("Suite", one.get("group").get("name").asText());
+		assertEquals("Suite two", one.get("group").get("name").asText());
 		assertEquals("7000", JSON.readTree(get("/api/setups/" + b).body()).get("inherited").get("parley.irc.port").asText());
 
 		// a member's own value wins, and a value equal to what the group gives is not kept as its own

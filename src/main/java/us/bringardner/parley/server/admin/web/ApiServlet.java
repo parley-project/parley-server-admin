@@ -40,7 +40,7 @@ import us.bringardner.parley.server.admin.SetupStore;
  * "settings":[...]}}, the settings being the ones the members' servers have, each once, with the members it applies
  * to</li>
  * <li>{@code PUT groups/<uuid>}, body {@code {"name","settings"}}: the shared settings are checked by each member's
- * server; 200, or 422</li>
+ * server; 200, or 422. Without {@code settings} it only renames.</li>
  * </ul>
  */
 public class ApiServlet extends HttpServlet {
@@ -164,12 +164,17 @@ public class ApiServlet extends HttpServlet {
 			}
 			Map<String, Object> body = body(req);
 			String name = text(body.get("name"));
+			// a body with no settings only renames: the shared settings stay as they are
 			Map<String, String> shared = new LinkedHashMap<>();
-			values(body).forEach((k, v) -> {
-				if (!v.trim().isEmpty()) {
-					shared.put(k, v.trim());
-				}
-			});
+			if (body.containsKey("settings")) {
+				values(body).forEach((k, v) -> {
+					if (!v.trim().isEmpty()) {
+						shared.put(k, v.trim());
+					}
+				});
+			} else {
+				shared.putAll(current.getValues());
+			}
 			List<Map<String, String>> problems = groupProblems(current, name, shared);
 			if (!problems.isEmpty()) {
 				send(res, 422, Map.of("problems", problems));
