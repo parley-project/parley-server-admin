@@ -1,6 +1,7 @@
 package us.bringardner.parley.server.admin;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -341,5 +342,87 @@ class WebAppTest {
 		assertEquals(0, JSON.readTree(get("/api/groups/" + group).body()).get("values").size(), "nothing was kept");
 		assertEquals(422, send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"x\",\"group\":\"not-a-group\",\"settings\":{}}").statusCode());
 		assertEquals(404, get("/api/groups/none").statusCode());
+	}
+
+	@Test
+	void portsAreAddedChangedAndRemovedOnTheirOwn() throws Exception {
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"ports\",\"group\":\"\",\"settings\":{}}"));
+		assertEquals(0, JSON.readTree(get("/api/setups/" + id).body()).get("ports").size(), "none at first");
+
+		// two ports; the dialog's fields come as text
+		Response added = send("PUT", "/api/setups/" + id + "/ports", "{\"ports\":["
+				+ "{\"name\":\"tls\",\"port\":\"8883\",\"secure\":\"true\"},"
+				+ "{\"name\":\"lan\",\"port\":2121,\"address\":\"127.0.0.1\",\"maxConnections\":\"10\",\"required\":\"false\",\"retryInterval\":\"30s\"}]}");
+		assertEquals(200, added.statusCode(), added.body());
+		JsonNode ports = JSON.readTree(get("/api/setups/" + id).body()).get("ports");
+		assertEquals(2, ports.size());
+		assertEquals("tls", ports.get(0).get("name").asText());
+		assertEquals("true", ports.get(0).get("secure").asText());
+		assertEquals("2121", ports.get(1).get("port").asText());
+		assertEquals("30s", ports.get(1).get("retryInterval").asText());
+
+		// saved as the server reads them: its listeners setting, in the set-up's own values
+		JsonNode values = JSON.readTree(get("/api/setups/" + id).body()).get("values");
+		String key = null;
+		for (java.util.Iterator<String> it = values.fieldNames(); it.hasNext();) {
+			String k = it.next();
+			if (k.endsWith(".listeners")) {
+				key = k;
+			}
+		}
+		assertNotNull(key, "the ports are in the listeners setting: " + values);
+		assertEquals("name=tls,port=8883,secure=true;name=lan,port=2121,address=127.0.0.1,maxConnections=10,required=false,retryInterval=30s",
+				values.get(key).asText());
+
+		// saving the settings leaves the ports alone
+		assertEquals(200, send("PUT", "/api/setups/" + id, "{\"name\":\"ports two\",\"group\":\"\",\"settings\":{}}").statusCode());
+		assertEquals(2, JSON.readTree(get("/api/setups/" + id).body()).get("ports").size());
+
+		// one removed on its own
+		assertEquals(200, send("PUT", "/api/setups/" + id + "/ports", "{\"ports\":[{\"name\":\"lan\",\"port\":\"2121\"}]}").statusCode());
+		ports = JSON.readTree(get("/api/setups/" + id).body()).get("ports");
+		assertEquals(1, ports.size());
+		assertEquals("lan", ports.get(0).get("name").asText());
+		assertFalse(ports.get(0).has("maxConnections"));
+
+		// none left: nothing is kept
+		assertEquals(200, send("PUT", "/api/setups/" + id + "/ports", "{\"ports\":[]}").statusCode());
+		JsonNode left = JSON.readTree(get("/api/setups/" + id).body());
+		assertEquals(0, left.get("ports").size());
+		assertFalse(left.get("values").has(key));
+	}
+
+	@Test
+	void theServerChecksThePorts() throws Exception {
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"ports\",\"group\":\"\",\"settings\":{}}"));
+		String[] bad = {
+				"[{\"name\":\"a\"}]",
+				"[{\"port\":\"1\"}]",
+				"[{\"name\":\"a\",\"port\":\"x\"}]",
+				"[{\"name\":\"main\",\"port\":\"1\"}]",
+				"[{\"name\":\"a\",\"port\":\"1\"},{\"name\":\"a\",\"port\":\"2\"}]",
+				"[{\"name\":\"a\",\"port\":\"1\",\"secure\":\"maybe\"}]",
+				"[{\"name\":\"a\",\"port\":\"1\",\"colour\":\"red\"}]",
+				"[{}]"
+		};
+		for (String ports : bad) {
+			Response r = send("PUT", "/api/setups/" + id + "/ports", "{\"ports\":" + ports + "}");
+			assertEquals(422, r.statusCode(), ports + " -> " + r.body());
+			assertTrue(r.body().contains("\"problems\""), r.body());
+		}
+		assertEquals(0, JSON.readTree(get("/api/setups/" + id).body()).get("ports").size(), "nothing was kept");
+		assertEquals(404, send("PUT", "/api/setups/none/ports", "{\"ports\":[]}").statusCode());
+	}
+
+	@Test
+	void aPortWrittenInTheOlderFormIsShown() throws Exception {
+		SetupStore store = (SetupStore) server.getContext().getServletContext().getAttribute(SetupStore.ATTRIBUTE);
+		String key = new SampleServer().propertyName("listeners");
+		Setup made = store.create("SampleServer", "by hand", "", Map.of(key, "old,9000,,true"));
+		JsonNode ports = JSON.readTree(get("/api/setups/" + made.getId()).body()).get("ports");
+		assertEquals(1, ports.size());
+		assertEquals("old", ports.get(0).get("name").asText());
+		assertEquals("9000", ports.get(0).get("port").asText());
+		assertEquals("true", ports.get(0).get("secure").asText());
 	}
 }

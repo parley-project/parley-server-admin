@@ -81,6 +81,14 @@
 			<button id="save" type="button">Save</button>
 			<a class="cancel" href="#/">Back to the list</a>
 		</p>
+		<div id="ports" hidden>
+			<h3>Ports</h3>
+			<p class="note">The server’s own port is in the settings above. A port added here is saved at once, not with Save, and is opened when the server is next started.</p>
+			<p id="portProblem" class="problem" hidden></p>
+			<div id="portList"></div>
+			<div id="portEdit" hidden></div>
+			<p class="actions"><button id="addPort" type="button">Add port</button></p>
+		</div>
 	</section>
 </main>
 <script src="parley-look/look.js"></script>

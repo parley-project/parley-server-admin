@@ -2,6 +2,10 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Added (2026-12-16: ports)
+
+- An installed server's page has a Ports section: each added port is listed (name, port, address, TLS, limit, required, retry) with Edit and Remove, and Add port opens a form with the fields of `addListener`. A port is saved at once (`PUT api/setups/<uuid>/ports`), not with Save, and the server checks it. The ports are kept the way the server reads them, in its `listeners` setting in the set-up's properties file, in the named form (`name=tls,port=8883,secure=true;...`); the older four-field form is read and shown. Saving the settings leaves the ports as they are. Needs parley-net `ParleyServer.removeListener` and the named `listeners` setting (parley-net `hub2`).
+
 ### Added (2026-12-16: groups)
 
 - Groups the administrator names, one level, a server in at most one. A group carries settings its servers share (by bare key); each member's server checks them, a member's own value wins, and the pages say where each value comes from. `setups.txt` lines gain a fourth field, the group; older lines are still read.
