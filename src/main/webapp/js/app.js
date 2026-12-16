@@ -54,6 +54,164 @@
 	// value its group gives it (opts.inherited, by key, from the group opts.groupName), else the server's default.
 	// With opts.shared the form is a group's: nothing is filled in with a default, so only what the administrator
 	// types is shared. Returns { element, collect(), problems(list) }.
+	// ---------------------------------------------------------------- a setting that is a list of records
+
+	// name=a,host=x;name=b,host=y : records separated by ;, fields as name=value separated by commas
+	function parseRecords(text) {
+		var out = [];
+		(text || '').split(';').forEach(function (r) {
+			if (!r.trim()) { return; }
+			var rec = {};
+			r.split(',').forEach(function (f) {
+				var i = f.indexOf('=');
+				if (i > 0) { rec[f.substring(0, i).trim()] = f.substring(i + 1).trim(); }
+			});
+			out.push(rec);
+		});
+		return out;
+	}
+
+	function formatRecords(list, fields) {
+		return list.map(function (rec) {
+			return fields.filter(function (f) { return rec[f.key]; }).map(function (f) { return f.key + '=' + rec[f.key]; }).join(',');
+		}).filter(function (r) { return r; }).join(';');
+	}
+
+	/** a table of the records of a setting with Add, Edit and Remove; input holds the value the form saves */
+	function recordsWidget(s, input, startValue) {
+		var wrap = make('div', null, 'records');
+		var fields = s.fields || [];
+		var older = startValue && startValue.indexOf('=') < 0;
+		var list = older ? [] : parseRecords(startValue);
+		var table = make('div');
+		var edit = make('div');
+		edit.hidden = true;
+		var add = make('button', 'Add');
+		add.type = 'button';
+		wrap.appendChild(table);
+		wrap.appendChild(edit);
+		var actions = make('p', null, 'actions');
+		actions.appendChild(add);
+		wrap.appendChild(actions);
+		if (older) {
+			wrap.insertBefore(make('p', 'This is in an older form (' + startValue + '). Adding or changing a record replaces it.', 'note'), table);
+		}
+
+		function changed() {
+			input.value = formatRecords(list, fields);
+			older = false;
+			render();
+		}
+
+		function render() {
+			table.textContent = '';
+			if (!list.length) { table.appendChild(make('p', 'None.', 'note')); return; }
+			var t = make('table', null, 'list');
+			var head = make('tr');
+			fields.forEach(function (f) { head.appendChild(make('th', f.label)); });
+			head.appendChild(make('th', ''));
+			t.appendChild(head);
+			list.forEach(function (rec, i) {
+				var row = make('tr');
+				fields.forEach(function (f) {
+					row.appendChild(make('td', rec[f.key] || ''));
+				});
+				var td = make('td');
+				var e = make('button', 'Edit');
+				e.type = 'button';
+				e.addEventListener('click', function () { open(i); });
+				var r = make('button', 'Remove');
+				r.type = 'button';
+				r.setAttribute('aria-label', 'Remove ' + (rec[fields[0].key] || ''));
+				r.addEventListener('click', function () {
+					if (window.confirm('Remove ' + (rec[fields[0].key] || 'this one') + '?')) { list.splice(i, 1); changed(); }
+				});
+				td.appendChild(e);
+				td.appendChild(document.createTextNode(' '));
+				td.appendChild(r);
+				row.appendChild(td);
+				t.appendChild(row);
+			});
+			table.appendChild(t);
+		}
+
+		function open(index) {
+			var rec = index >= 0 ? list[index] : {};
+			edit.textContent = '';
+			edit.hidden = false;
+			add.disabled = true;
+			var inputs = {};
+			fields.forEach(function (f) {
+				var w = make('div', null, 'setting');
+				var label = make('label', f.label);
+				if (f.required) { label.appendChild(make('span', '*', 'req')); }
+				var c;
+				if (f.type === 'true_false') {
+					c = make('select');
+					c.appendChild(new Option('', ''));
+					['true', 'false'].forEach(function (v) { c.appendChild(new Option(v, v)); });
+				} else if (f.type === 'choice' && f.allowed) {
+					c = make('select');
+					c.appendChild(new Option('', ''));
+					f.allowed.forEach(function (v) { c.appendChild(new Option(v, v)); });
+				} else {
+					c = make('input');
+					c.type = 'text';
+					c.autocomplete = 'off';
+				}
+				c.value = rec[f.key] || '';
+				inputs[f.key] = c;
+				w.appendChild(label);
+				w.appendChild(c);
+				var help = [];
+				if (f.description) { help.push(f.description); }
+				if (f.default !== '') { help.push('Default: ' + f.default); }
+				if (help.length) { w.appendChild(make('p', help.join(' '), 'help')); }
+				edit.appendChild(w);
+			});
+			var bad = make('p', '', 'field-problem');
+			bad.hidden = true;
+			edit.appendChild(bad);
+			var a = make('p', null, 'actions');
+			var ok = make('button', index >= 0 ? 'Done' : 'Add');
+			ok.type = 'button';
+			var no = make('button', 'Cancel');
+			no.type = 'button';
+			a.appendChild(ok);
+			a.appendChild(no);
+			edit.appendChild(a);
+			function close() { edit.hidden = true; edit.textContent = ''; add.disabled = false; }
+			no.addEventListener('click', close);
+			ok.addEventListener('click', function () {
+				var next = {};
+				var mistake = '';
+				fields.forEach(function (f) {
+					var v = inputs[f.key].value.trim();
+					if (/[,;\r\n]/.test(v)) { mistake = f.label + ' can\u2019t hold a comma, a semicolon or a line break.'; }
+					if (v) { next[f.key] = v; }
+				});
+				if (!mistake && !next[fields[0].key]) { mistake = fields[0].label + ' is needed.'; }
+				if (!mistake) {
+					list.forEach(function (other, j) {
+						if (j !== index && (other[fields[0].key] || '').toLowerCase() === next[fields[0].key].toLowerCase()) {
+							mistake = 'There is already one named ' + next[fields[0].key] + '.';
+						}
+					});
+				}
+				if (mistake) { bad.textContent = mistake; bad.hidden = false; return; }
+				if (index >= 0) { list[index] = next; } else { list.push(next); }
+				close();
+				changed();
+			});
+			var first = inputs[fields[0].key];
+			if (first && first.focus) { first.focus(); }
+		}
+
+		add.addEventListener('click', function () { open(-1); });
+		render();
+		return wrap;
+	}
+
 	function settingsForm(settings, values, opts) {
 		opts = opts || {};
 		var inherited = opts.inherited || {};
@@ -72,7 +230,13 @@
 			var inh = inherited[s.key];
 			var shown = own !== undefined ? own : (inh !== undefined ? inh : (opts.shared ? '' : s['default']));
 			var input;
-			if (s.type === 'true_false') {
+			if (s.type === 'records' && !opts.shared && s.fields && s.fields.length) {
+				// the value the form saves is kept in a hidden field; the table changes it
+				input = make('input');
+				input.type = 'hidden';
+				input.value = shown;
+				wrap.appendChild(recordsWidget(s, input, shown));
+			} else if (s.type === 'true_false') {
 				input = make('select');
 				if (opts.shared) { input.appendChild(new Option('(not shared)', '')); }
 				['true', 'false'].forEach(function (w) { input.appendChild(new Option(w, w)); });

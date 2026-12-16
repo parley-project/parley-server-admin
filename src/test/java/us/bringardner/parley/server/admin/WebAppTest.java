@@ -434,4 +434,35 @@ class WebAppTest {
 		assertEquals("9000", ports.get(0).get("port").asText());
 		assertEquals("true", ports.get(0).get("secure").asText());
 	}
+
+	@Test
+	void aListOfRecordsIsDescribedWithItsFieldsAndChecked() throws Exception {
+		JsonNode links = null;
+		for (JsonNode s : JSON.readTree(get("/api/servers/IrcServer").body()).get("settings")) {
+			if (s.get("key").asText().endsWith(".links")) {
+				links = s;
+			}
+		}
+		assertNotNull(links, "IrcServer describes its links");
+		assertEquals("records", links.get("type").asText());
+		JsonNode fields = links.get("fields");
+		assertEquals(6, fields.size());
+		assertEquals("name", fields.get(0).get("key").asText());
+		assertEquals("host", fields.get(1).get("key").asText());
+		assertTrue(fields.get(1).get("required").asBoolean());
+		assertEquals("secret", fields.get(4).get("type").asText());
+		String key = links.get("key").asText();
+
+		// the server checks the records, field by field
+		String bad = "{\"kind\":\"IrcServer\",\"name\":\"irc\",\"group\":\"\",\"settings\":{\"" + key + "\":\"name=a.example,port=70000\"}}";
+		Response refused = send("POST", "/api/setups", bad);
+		assertEquals(422, refused.statusCode(), refused.body());
+		assertTrue(refused.body().contains("host is needed") || refused.body().contains("port"), refused.body());
+
+		// good records are installed and read back as they were written
+		String value = "name=irc2.example,host=10.0.0.2,port=6697,secure=true;name=irc3.example,host=h3,autoConnect=true";
+		Response made = send("POST", "/api/setups", "{\"kind\":\"IrcServer\",\"name\":\"irc\",\"group\":\"\",\"settings\":{\"" + key + "\":\"" + value + "\"}}");
+		assertEquals(201, made.statusCode(), made.body());
+		assertEquals(value, JSON.readTree(get("/api/setups/" + idOf(made)).body()).get("values").get(key).asText());
+	}
 }

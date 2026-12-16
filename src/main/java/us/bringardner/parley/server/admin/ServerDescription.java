@@ -54,35 +54,50 @@ public final class ServerDescription {
 	/**
 	 * @param server a server that has not been started
 	 * @return its settings in the order it lists them: full name, label, description, type, default, whether it is
-	 *         required, whether it is advanced, and the words, range and unit if it has them
+	 *         required, whether it is advanced, and the words, range and unit if it has them, and the fields of a record
+	 *         for a list of records
 	 */
 	public static List<Map<String, Object>> settings(ParleyServer server) {
 		List<Map<String, Object>> ret = new ArrayList<>();
 		for (SettingDescriptor d : server.getSettingDescriptors()) {
-			Map<String, Object> m = new LinkedHashMap<>();
+			Map<String, Object> m = describe(d);
 			m.put("key", server.propertyName(d.getKey()));
-			// the key without the server's prefix: what a group's shared setting is called
-			m.put("name", d.getKey());
-			m.put("label", d.getLabel());
-			m.put("description", d.getDescription());
-			m.put("type", d.getType().name().toLowerCase());
-			m.put("default", d.getDefaultValue() == null ? "" : d.getDefaultValue());
-			m.put("required", d.isRequired());
-			m.put("advanced", d.isAdvanced());
-			if (d.getAllowed() != null && !d.getAllowed().isEmpty()) {
-				m.put("allowed", d.getAllowed());
-			}
-			if (d.getMin() != null) {
-				m.put("min", d.getMin());
-			}
-			if (d.getMax() != null) {
-				m.put("max", d.getMax());
-			}
-			if (d.getUnit() != null) {
-				m.put("unit", d.getUnit().name().toLowerCase());
-			}
 			ret.add(m);
 		}
 		return ret;
+	}
+
+	/** what a person or a page needs to know about one setting; for a list of records, each field of a record the same way (in "fields") */
+	private static Map<String, Object> describe(SettingDescriptor d) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("key", d.getKey());
+		// the key without the server's prefix: what a group's shared setting is called
+		m.put("name", d.getKey());
+		m.put("label", d.getLabel());
+		m.put("description", d.getDescription());
+		m.put("type", d.getType().name().toLowerCase());
+		m.put("default", d.getDefaultValue() == null ? "" : d.getDefaultValue());
+		m.put("required", d.isRequired());
+		m.put("advanced", d.isAdvanced());
+		if (d.getAllowed() != null && !d.getAllowed().isEmpty()) {
+			m.put("allowed", d.getAllowed());
+		}
+		if (d.getMin() != null) {
+			m.put("min", d.getMin());
+		}
+		if (d.getMax() != null) {
+			m.put("max", d.getMax());
+		}
+		if (d.getUnit() != null) {
+			m.put("unit", d.getUnit().name().toLowerCase());
+		}
+		if (!d.getFields().isEmpty()) {
+			List<Map<String, Object>> fields = new ArrayList<>();
+			for (SettingDescriptor f : d.getFields()) {
+				fields.add(describe(f));
+			}
+			m.put("fields", fields);
+		}
+		return m;
 	}
 }
