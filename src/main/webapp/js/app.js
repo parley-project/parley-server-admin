@@ -6,6 +6,7 @@
 	var STEPS = ['Server', 'Name', 'Settings', 'Review'];
 	var $ = function (id) { return document.getElementById(id); };
 	var servers = [];
+	var groups = [];
 	var wizard = null;   // { step, id, detail, name, values }
 	var current = null;  // the installed server on view: { setup, form }
 
@@ -40,7 +41,7 @@
 		$('flash').hidden = !text;
 	}
 	function show(name) {
-		['home', 'wizard', 'setup'].forEach(function (s) { $(s).hidden = s !== name; });
+		['home', 'wizard', 'setup', 'groupPage'].forEach(function (s) { $(s).hidden = s !== name; });
 	}
 	function labelOf(kind) {
 		var found = servers.filter(function (s) { return s.id === kind; })[0];
@@ -49,9 +50,13 @@
 
 	// ---------------------------------------------------------------- a form of a server's settings
 
-	// Shows the settings the server describes. values holds what has been set, by full name; a setting that is not in it
-	// shows the server's default. Returns { element, collect(), problems(list) }.
-	function settingsForm(settings, values, openAdvanced) {
+	// Shows the settings a server describes. values holds what has been set, by key; a setting that is not in it shows the
+	// value its group gives it (opts.inherited, by key, from the group opts.groupName), else the server's default.
+	// With opts.shared the form is a group's: nothing is filled in with a default, so only what the administrator
+	// types is shared. Returns { element, collect(), problems(list) }.
+	function settingsForm(settings, values, opts) {
+		opts = opts || {};
+		var inherited = opts.inherited || {};
 		var root = make('div');
 		var fields = {};
 		var advancedBox = make('div');
@@ -63,15 +68,18 @@
 			label.setAttribute('for', id);
 			if (s.required) { label.appendChild(make('span', '*', 'req')); }
 			wrap.appendChild(label);
-			var shown = values[s.key] !== undefined ? values[s.key] : s['default'];
+			var own = values[s.key];
+			var inh = inherited[s.key];
+			var shown = own !== undefined ? own : (inh !== undefined ? inh : (opts.shared ? '' : s['default']));
 			var input;
 			if (s.type === 'true_false') {
 				input = make('select');
+				if (opts.shared) { input.appendChild(new Option('(not shared)', '')); }
 				['true', 'false'].forEach(function (w) { input.appendChild(new Option(w, w)); });
-				input.value = String(shown).toLowerCase() === 'true' ? 'true' : 'false';
+				input.value = opts.shared && shown === '' ? '' : (String(shown).toLowerCase() === 'true' ? 'true' : 'false');
 			} else if (s.type === 'choice' && s.allowed) {
 				input = make('select');
-				if (!s.required && !s['default']) { input.appendChild(new Option('', '')); }
+				if (opts.shared || (!s.required && !s['default'])) { input.appendChild(new Option(opts.shared ? '(not shared)' : '', '')); }
 				s.allowed.forEach(function (w) { input.appendChild(new Option(w, w)); });
 				input.value = shown;
 			} else {
@@ -79,6 +87,7 @@
 				input.type = 'text';
 				input.autocomplete = 'off';
 				input.value = shown;
+				if (opts.shared && s['default'] !== '') { input.placeholder = s['default']; }
 				if (s.type === 'whole_number') { input.setAttribute('inputmode', 'numeric'); }
 			}
 			input.id = id;
@@ -91,6 +100,12 @@
 				help.push('Allowed: ' + (s.min !== undefined ? s.min : '') + ' to ' + (s.max !== undefined ? s.max : '') + '.');
 			}
 			if (s['default'] !== '') { help.push('Default: ' + s['default']); }
+			if (opts.shared && s.appliesTo) { help.push('Applies to: ' + s.appliesTo.join(', ') + '. A server\u2019s own value wins.'); }
+			if (inh !== undefined) {
+				help.push(own !== undefined && own !== inh
+					? 'Set here; the group ' + opts.groupName + ' says ' + inh + '.'
+					: 'From the group ' + opts.groupName + '.');
+			}
 			if (help.length) { wrap.appendChild(make('p', help.join(' '), 'help')); }
 			var bad = make('p', '', 'field-problem');
 			bad.hidden = true;
@@ -109,8 +124,10 @@
 			toggle.appendChild(box);
 			toggle.appendChild(document.createTextNode(' Show the advanced settings (' + advanced.length + '). The defaults suit nearly everyone.'));
 			advanced.forEach(function (s) { advancedBox.appendChild(field(s)); });
-			var changed = advanced.some(function (s) { return values[s.key] !== undefined && values[s.key] !== s['default']; });
-			box.checked = !!openAdvanced || changed;
+			var changed = advanced.some(function (s) {
+				return (values[s.key] !== undefined && values[s.key] !== s['default']) || inherited[s.key] !== undefined;
+			});
+			box.checked = changed;
 			advancedBox.hidden = !box.checked;
 			box.addEventListener('change', function () { advancedBox.hidden = !box.checked; });
 			root.appendChild(toggle);
@@ -152,6 +169,34 @@
 		};
 	}
 
+	// what a group says about each setting of a server, by the server's full names
+	function inheritedFor(settings, shared) {
+		var out = {};
+		settings.forEach(function (s) {
+			if (shared && shared[s.name] !== undefined && shared[s.name] !== '') { out[s.key] = shared[s.name]; }
+		});
+		return out;
+	}
+
+	function groupSelect(selected) {
+		var wrap = make('div', null, 'setting');
+		var label = make('label', 'Group');
+		label.setAttribute('for', 'groupSel');
+		var select = make('select');
+		select.id = 'groupSel';
+		select.appendChild(new Option('No group', ''));
+		groups.forEach(function (g) { select.appendChild(new Option(g.name, g.id)); });
+		select.value = selected || '';
+		wrap.appendChild(label);
+		wrap.appendChild(select);
+		wrap.appendChild(make('p', 'A group\u2019s servers share the settings given to the group.', 'help'));
+		return { element: wrap, value: function () { return select.value; } };
+	}
+
+	function loadGroups() {
+		return api('GET', 'groups').then(function (r) { groups = r.status === 200 ? r.data.groups : []; });
+	}
+
 	function describeProblems(list) {
 		return list.map(function (p) { return p.key + ' ' + p.message; }).join('; ');
 	}
@@ -162,6 +207,27 @@
 		show('home');
 		var box = $('installed');
 		box.textContent = '';
+		var gbox = $('groups');
+		gbox.textContent = '';
+		loadGroups().then(function () {
+			if (!groups.length) { gbox.appendChild(make('p', 'There are no groups.', 'note')); return; }
+			var gt = make('table', null, 'list');
+			var gh = make('tr');
+			['Name', 'Servers', ''].forEach(function (h) { gh.appendChild(make('th', h)); });
+			gt.appendChild(gh);
+			groups.forEach(function (g) {
+				var row = make('tr');
+				row.appendChild(make('td', g.name));
+				row.appendChild(make('td', String(g.members)));
+				var cell = make('td');
+				var open = make('a', 'Shared settings', 'button');
+				open.href = '#/group/' + encodeURIComponent(g.id);
+				cell.appendChild(open);
+				row.appendChild(cell);
+				gt.appendChild(row);
+			});
+			gbox.appendChild(gt);
+		});
 		api('GET', 'setups').then(function (r) {
 			if (r.status !== 200) { throw new Error('The server answered ' + r.status); }
 			$('location').textContent = r.data.location ? 'What is installed is kept in ' + r.data.location : '';
@@ -171,12 +237,13 @@
 			}
 			var table = make('table', null, 'list');
 			var head = make('tr');
-			['Name', 'Server', ''].forEach(function (h) { head.appendChild(make('th', h)); });
+			['Name', 'Server', 'Group', ''].forEach(function (h) { head.appendChild(make('th', h)); });
 			table.appendChild(head);
 			r.data.setups.forEach(function (s) {
 				var row = make('tr');
 				row.appendChild(make('td', s.name));
 				row.appendChild(make('td', labelOf(s.kind)));
+				row.appendChild(make('td', s.groupName));
 				var cell = make('td');
 				var open = make('a', 'Settings', 'button');
 				open.href = '#/setup/' + encodeURIComponent(s.id);
@@ -191,7 +258,8 @@
 	// ---------------------------------------------------------------- installing: four steps
 
 	function install() {
-		wizard = { step: 1, id: '', detail: null, name: '', values: {}, form: null };
+		wizard = { step: 1, id: '', detail: null, name: '', group: '', groupName: '', groupValues: {}, values: {}, form: null, groupPick: null };
+		loadGroups();
 		show('wizard');
 		wizardShow();
 	}
@@ -210,18 +278,40 @@
 		$('next').textContent = wizard.step === 4 ? 'Install' : 'Next';
 		$('next').disabled = wizard.step === 1 && !$('server').value;
 		$('nameProblem').hidden = true;
-		if (wizard.step === 2) { $('name').value = wizard.name; $('name').focus(); }
-		if (wizard.step === 3) {
+		if (wizard.step === 2) {
+			$('name').value = wizard.name;
+			$('name').focus();
+			var choice = $('groupChoice');
+			choice.textContent = '';
+			wizard.groupPick = groupSelect(wizard.group);
+			choice.appendChild(wizard.groupPick.element);
+		}
+		if (wizard.step === 3) { settingsStep(); }
+		if (wizard.step === 4) { review(); }
+	}
+
+	// the settings step shows what the chosen group gives, so the group's values are read first
+	function settingsStep() {
+		var shown = wizard.step;
+		var load = wizard.group
+			? api('GET', 'groups/' + encodeURIComponent(wizard.group)).then(function (r) {
+				wizard.groupValues = r.status === 200 ? r.data.values : {};
+				wizard.groupName = r.status === 200 ? r.data.name : '';
+			})
+			: Promise.resolve().then(function () { wizard.groupValues = {}; wizard.groupName = ''; });
+		load.then(function () {
+			if (wizard.step !== shown) { return; }
 			var box = $('installSettings');
 			box.textContent = '';
-			wizard.form = settingsForm(wizard.detail.settings, wizard.values);
+			wizard.form = settingsForm(wizard.detail.settings, wizard.values, {
+				inherited: inheritedFor(wizard.detail.settings, wizard.groupValues), groupName: wizard.groupName });
 			box.appendChild(wizard.form.element);
 			var check = make('button', 'Check these settings');
 			check.type = 'button';
 			check.addEventListener('click', function () {
 				wizard.values = wizard.form.collect();
 				check.disabled = true;
-				api('POST', 'servers/' + encodeURIComponent(wizard.id) + '/check', { settings: wizard.values }).then(function (r) {
+				api('POST', 'servers/' + encodeURIComponent(wizard.id) + '/check', { group: wizard.group, settings: wizard.values }).then(function (r) {
 					check.disabled = false;
 					var rest = wizard.form.problems(r.data && r.data.problems);
 					if (rest.length) { problem(describeProblems(rest)); }
@@ -229,8 +319,7 @@
 				});
 			});
 			box.appendChild(make('p', null, 'actions')).appendChild(check);
-		}
-		if (wizard.step === 4) { review(); }
+		});
 	}
 
 	function review() {
@@ -242,12 +331,15 @@
 		dl.appendChild(make('dd', wizard.detail.label));
 		dl.appendChild(make('dt', 'Name'));
 		dl.appendChild(make('dd', wizard.name));
+		dl.appendChild(make('dt', 'Group'));
+		dl.appendChild(make('dd', wizard.groupName || 'None'));
 		var settings = wizard.detail.settings;
+		var given = inheritedFor(settings, wizard.groupValues);
 		var changed = settings.filter(function (s) {
 			var v = wizard.values[s.key];
-			return v !== undefined && v !== s['default'];
+			return v !== undefined && v !== (given[s.key] !== undefined ? given[s.key] : s['default']);
 		});
-		dl.appendChild(make('dt', 'Settings that are not the default'));
+		dl.appendChild(make('dt', wizard.group ? 'Settings that are not the default or the group\u2019s' : 'Settings that are not the default'));
 		if (!changed.length) { dl.appendChild(make('dd', 'None: it uses the server’s defaults.')); }
 		changed.forEach(function (s) { dl.appendChild(make('dd', s.label + ' (' + s.key + '): ' + wizard.values[s.key])); });
 		box.appendChild(dl);
@@ -277,6 +369,7 @@
 				return;
 			}
 			wizard.name = name;
+			wizard.group = wizard.groupPick ? wizard.groupPick.value() : '';
 			wizard.step = 3;
 			wizardShow();
 		} else if (wizard.step === 3) {
@@ -285,7 +378,7 @@
 			wizardShow();
 		} else {
 			$('next').disabled = true;
-			api('POST', 'setups', { kind: wizard.id, name: wizard.name, settings: wizard.values }).then(function (r) {
+			api('POST', 'setups', { kind: wizard.id, name: wizard.name, group: wizard.group, settings: wizard.values }).then(function (r) {
 				if (r.status === 201) {
 					location.hash = '#/setup/' + encodeURIComponent(r.data.id);
 					flash(wizard.name + ' is installed. It is not started yet.');
@@ -313,7 +406,7 @@
 		show('setup');
 		current = null;
 		$('setupForm').textContent = '';
-		api('GET', 'setups/' + encodeURIComponent(id)).then(function (r) {
+		loadGroups().then(function () { return api('GET', 'setups/' + encodeURIComponent(id)); }).then(function (r) {
 			if (r.status !== 200) { throw new Error('The server answered ' + r.status); }
 			var s = r.data;
 			$('setupTitle').textContent = s.name;
@@ -338,9 +431,12 @@
 				return;
 			}
 			$('save').disabled = false;
-			var form = settingsForm(s.server.settings, s.values);
+			var pick = groupSelect(s.group ? s.group.id : '');
+			box.appendChild(pick.element);
+			var form = settingsForm(s.server.settings, s.values, {
+				inherited: s.inherited, groupName: s.group ? s.group.name : '' });
 			box.appendChild(form.element);
-			current = { id: id, name: name, nameBad: nameBad, form: form };
+			current = { id: id, name: name, nameBad: nameBad, form: form, pick: pick };
 		}).catch(function (e) { problem('That server could not be read: ' + e.message); });
 	}
 
@@ -351,11 +447,13 @@
 		current.nameBad.hidden = true;
 		var form = current.form;
 		$('save').disabled = true;
-		api('PUT', 'setups/' + encodeURIComponent(current.id), { name: current.name.value, settings: form.collect() }).then(function (r) {
+		api('PUT', 'setups/' + encodeURIComponent(current.id), { name: current.name.value, group: current.pick.value(), settings: form.collect() }).then(function (r) {
 			$('save').disabled = false;
 			if (r.status === 200) {
 				form.problems([]);
-				$('setupTitle').textContent = current.name.value.trim();
+				var again = current.id;
+				// shown again, so that what the group gives is what is on the page
+				setup(again);
 				flash('Saved.');
 			} else if (r.status === 422) {
 				var rest = form.problems(r.data.problems);
@@ -369,6 +467,92 @@
 		}).catch(function (e) { problem('It could not be saved: ' + e.message); $('save').disabled = false; });
 	}
 
+	// ---------------------------------------------------------------- one group
+
+	var currentGroup = null;
+
+	function group(id) {
+		show('groupPage');
+		currentGroup = null;
+		$('groupForm').textContent = '';
+		api('GET', 'groups/' + encodeURIComponent(id)).then(function (r) {
+			if (r.status !== 200) { throw new Error('The server answered ' + r.status); }
+			var g = r.data;
+			$('groupTitle').textContent = g.name;
+			var box = $('groupForm');
+			var nameWrap = make('div', null, 'setting');
+			var nameLabel = make('label', 'Name');
+			nameLabel.setAttribute('for', 'groupName');
+			var name = make('input');
+			name.type = 'text';
+			name.id = 'groupName';
+			name.value = g.name;
+			var nameBad = make('p', '', 'field-problem');
+			nameBad.hidden = true;
+			nameWrap.appendChild(nameLabel);
+			nameWrap.appendChild(name);
+			nameWrap.appendChild(nameBad);
+			box.appendChild(nameWrap);
+			box.appendChild(make('h3', 'Servers in this group'));
+			if (!g.members.length) {
+				box.appendChild(make('p', 'No server is in this group yet. Choose the group when installing a server, or on a server\u2019s own page; then the settings its servers have can be shared here.', 'note'));
+			} else {
+				var ul = make('ul');
+				g.members.forEach(function (m) {
+					var li = make('li');
+					var a = make('a', m.name);
+					a.href = '#/setup/' + encodeURIComponent(m.id);
+					li.appendChild(a);
+					li.appendChild(document.createTextNode(' (' + labelOf(m.kind) + ')'));
+					ul.appendChild(li);
+				});
+				box.appendChild(ul);
+				box.appendChild(make('h3', 'Shared settings'));
+				box.appendChild(make('p', 'A setting given here is used by each server in the group that has it, unless that server has a value of its own.', 'note'));
+			}
+			var form = settingsForm(g.settings, g.values, { shared: true });
+			box.appendChild(form.element);
+			$('saveGroup').disabled = false;
+			currentGroup = { id: id, name: name, nameBad: nameBad, form: form };
+		}).catch(function (e) { problem('That group could not be read: ' + e.message); });
+	}
+
+	function saveGroup() {
+		if (!currentGroup) { return; }
+		flash('');
+		problem('');
+		currentGroup.nameBad.hidden = true;
+		var form = currentGroup.form;
+		$('saveGroup').disabled = true;
+		api('PUT', 'groups/' + encodeURIComponent(currentGroup.id), { name: currentGroup.name.value, settings: form.collect() }).then(function (r) {
+			$('saveGroup').disabled = false;
+			if (r.status === 200) {
+				var again = currentGroup.id;
+				group(again);
+				flash('Saved.');
+			} else if (r.status === 422) {
+				var rest = form.problems(r.data.problems);
+				rest.forEach(function (p) {
+					if (p.key === 'name') { currentGroup.nameBad.textContent = p.message; currentGroup.nameBad.hidden = false; }
+					else { problem(describeProblems(rest)); }
+				});
+				if (!rest.length) { problem('Some settings can\u2019t be used; they are marked.'); }
+			} else {
+				throw new Error('The server answered ' + r.status);
+			}
+		}).catch(function (e) { problem('It could not be saved: ' + e.message); $('saveGroup').disabled = false; });
+	}
+
+	function addGroup() {
+		var name = $('newGroup').value.trim();
+		if (!name) { problem('A group needs a name.'); return; }
+		api('POST', 'groups', { name: name }).then(function (r) {
+			if (r.status !== 201) { throw new Error('The server answered ' + r.status); }
+			$('newGroup').value = '';
+			location.hash = '#/group/' + encodeURIComponent(r.data.id);
+		}).catch(function (e) { problem('The group could not be made: ' + e.message); });
+	}
+
 	// ---------------------------------------------------------------- pages
 
 	function route() {
@@ -376,6 +560,7 @@
 		problem('');
 		var parts = location.hash.replace(/^#\/?/, '').split('/');
 		if (parts[0] === 'install') { flash(''); install(); }
+		else if (parts[0] === 'group' && parts[1]) { flash(''); group(decodeURIComponent(parts[1])); }
 		else if (parts[0] === 'setup' && parts[1]) { if (!flashed) { flash(''); } setup(decodeURIComponent(parts[1])); }
 		else { flash(''); home(); }
 	}
@@ -388,6 +573,9 @@
 	$('next').addEventListener('click', next);
 	$('back').addEventListener('click', back);
 	$('save').addEventListener('click', save);
+	$('saveGroup').addEventListener('click', saveGroup);
+	$('addGroup').addEventListener('click', addGroup);
+	$('newGroup').addEventListener('keydown', function (e) { if (e.key === 'Enter') { addGroup(); } });
 	$('name').addEventListener('keydown', function (e) { if (e.key === 'Enter') { next(); } });
 	window.addEventListener('hashchange', route);
 

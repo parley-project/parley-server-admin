@@ -14,12 +14,21 @@ public final class Setup {
 	private final String id;
 	private final String kind;
 	private final String name;
+	private final String group;
 	private final Map<String, String> values;
 
 	public Setup(String id, String kind, String name, Map<String, String> values) {
+		this(id, kind, name, "", values);
+	}
+
+	/**
+	 * @param group the id of the {@link Group} it is in, empty for none
+	 */
+	public Setup(String id, String kind, String name, String group, Map<String, String> values) {
 		this.id = id;
 		this.kind = kind;
 		this.name = name;
+		this.group = group == null ? "" : group;
 		this.values = Collections.unmodifiableMap(new LinkedHashMap<>(values));
 	}
 
@@ -35,6 +44,11 @@ public final class Setup {
 	/** @return the name the administrator gave it; it names nothing else, so a rename changes no file */
 	public String getName() {
 		return name;
+	}
+
+	/** @return the id of the group it is in, empty if it is in none */
+	public String getGroup() {
+		return group;
 	}
 
 	/** @return the settings that were set, by full name */

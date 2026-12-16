@@ -38,3 +38,7 @@ table.list th, table.list td { text-align: left; padding: .45em .5em; border-bot
 .advancedToggle { margin: 1em 0; }
 .summary dt { font-weight: 600; margin-top: .6em; }
 .summary dd { margin: .1em 0 0; }
+
+.card h3 { margin: 1.2em 0 .4em; font-size: 1em; }
+.card ul { margin: .3em 0 .6em; padding-left: 1.4em; }
+.actions input[type=text] { flex: 1; }

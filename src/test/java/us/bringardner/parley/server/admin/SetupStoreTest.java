@@ -78,4 +78,40 @@ class SetupStoreTest {
 		assertEquals(List.of(a.getId(), b.getId()), List.of(store.list().get(0).getId(), store.list().get(1).getId()));
 		assertNull(store.update("none", "x", Map.of()));
 	}
+
+	@Test
+	void aGroupAndItsMembersAreKept() {
+		SetupStore store = new SetupStore(folder);
+		Group g = store.createGroup("Mail, suite", Map.of("dataStore", "/mail"));
+		Setup a = store.create("SmtpServer", "smtp", g.getId(), Map.of("parley.smtp.port", "2525"));
+		Setup b = store.create("ImapServer", "imap", Map.of());
+
+		store = new SetupStore(folder);
+		assertEquals(1, store.listGroups().size());
+		assertEquals("Mail, suite", store.getGroup(g.getId()).getName());
+		assertEquals(Map.of("dataStore", "/mail"), store.getGroup(g.getId()).getValues());
+		assertEquals(g.getId(), store.get(a.getId()).getGroup());
+		assertEquals("", store.get(b.getId()).getGroup(), "not in a group");
+
+		// a member is moved with its settings: the id and the kind stay
+		Setup moved = store.update(b.getId(), "imap", g.getId(), Map.of());
+		assertEquals(g.getId(), moved.getGroup());
+		assertEquals("ImapServer", moved.getKind());
+		// the three-argument update keeps the group
+		assertEquals(g.getId(), store.update(b.getId(), "imap2", Map.of()).getGroup());
+		assertEquals(Map.of("dataStore", "/other"), store.updateGroup(g.getId(), "Mail", Map.of("dataStore", "/other")).getValues());
+		assertNull(store.updateGroup("none", "x", Map.of()));
+		assertNull(store.getGroup("none"));
+	}
+
+	@Test
+	void anIndexFromBeforeGroupsIsRead() throws IOException {
+		folder.mkdirs();
+		try (java.io.OutputStream out = folder.getChild(SetupStore.INDEX).getOutputStream()) {
+			out.write("# uuid,kind,name\nabc,FtpServer,old+one\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+		}
+		Setup s = new SetupStore(folder).get("abc");
+		assertEquals("old one", s.getName());
+		assertEquals("", s.getGroup());
+	}
 }

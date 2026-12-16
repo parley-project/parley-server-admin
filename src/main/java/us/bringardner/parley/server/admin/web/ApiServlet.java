@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -13,6 +14,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import us.bringardner.parley.core.setting.SettingProblem;
 import us.bringardner.parley.net.server.ParleyServer;
+import us.bringardner.parley.server.admin.Group;
 import us.bringardner.parley.server.admin.ServerDescription;
 import us.bringardner.parley.server.admin.ServerEntry;
 import us.bringardner.parley.server.admin.ServerList;
@@ -25,12 +27,20 @@ import us.bringardner.parley.server.admin.SetupStore;
  * <ul>
  * <li>{@code GET servers}: {@code {"servers":[{"id","label","description"}]}}</li>
  * <li>{@code GET servers/<id>}: the server and its settings, {@code {"id","label","description","settings":[...]}}</li>
- * <li>{@code POST servers/<id>/check}, body {@code {"settings":{name:value}}}: {@code {"problems":[{"key","message"}]}}</li>
- * <li>{@code GET setups}: what is installed, {@code {"setups":[{"id","kind","name"}]}}</li>
- * <li>{@code POST setups}, body {@code {"kind","name","settings"}}: installs; 201 with {@code {"id"}}, or 422 with
- * {@code {"problems"}}</li>
- * <li>{@code GET setups/<uuid>}: {@code {"id","kind","name","values":{...},"server":{...as servers/<id>}}}</li>
- * <li>{@code PUT setups/<uuid>}, body {@code {"name","settings"}}: changes the name and the settings; 200, or 422</li>
+ * <li>{@code POST servers/<id>/check}, body {@code {"group","settings":{name:value}}}: {@code {"problems":[{"key","message"}]}}</li>
+ * <li>{@code GET setups}: what is installed, {@code {"setups":[{"id","kind","name","group","groupName"}]}}</li>
+ * <li>{@code POST setups}, body {@code {"kind","name","group","settings"}}: installs; 201 with {@code {"id"}}, or 422
+ * with {@code {"problems"}}</li>
+ * <li>{@code GET setups/<uuid>}: {@code {"id","kind","name","group":{"id","name"}|null,"values":{...},
+ * "inherited":{full name: the group's value},"server":{...as servers/<id>}}}</li>
+ * <li>{@code PUT setups/<uuid>}, body {@code {"name","group","settings"}}: changes them; 200, or 422</li>
+ * <li>{@code GET groups}: {@code {"groups":[{"id","name","members"}]}}</li>
+ * <li>{@code POST groups}, body {@code {"name","settings"}}: 201 with {@code {"id"}}, or 422</li>
+ * <li>{@code GET groups/<uuid>}: {@code {"id","name","values":{bare key:value},"members":[{"id","name","kind"}],
+ * "settings":[...]}}, the settings being the ones the members' servers have, each once, with the members it applies
+ * to</li>
+ * <li>{@code PUT groups/<uuid>}, body {@code {"name","settings"}}: the shared settings are checked by each member's
+ * server; 200, or 422</li>
  * </ul>
  */
 public class ApiServlet extends HttpServlet {
@@ -54,27 +64,30 @@ public class ApiServlet extends HttpServlet {
 			List<Map<String, Object>> setups = new ArrayList<>();
 			for (Setup s : store().list()) {
 				Map<String, Object> m = new LinkedHashMap<>();
+				Group g = store().getGroup(s.getGroup());
 				m.put("id", s.getId());
 				m.put("kind", s.getKind());
 				m.put("name", s.getName());
+				m.put("group", g == null ? "" : g.getId());
+				m.put("groupName", g == null ? "" : g.getName());
 				setups.add(m);
 			}
 			send(res, 200, Map.of("setups", setups, "location", store().getLocation()));
 		} else if (p.length == 2 && p[0].equals("setups")) {
-			Setup s = store().get(p[1]);
-			if (s == null) {
-				res.sendError(404);
-				return;
+			setup(res, p[1]);
+		} else if (p.length == 1 && p[0].equals("groups")) {
+			List<Map<String, Object>> groups = new ArrayList<>();
+			List<Setup> all = store().list();
+			for (Group g : store().listGroups()) {
+				Map<String, Object> m = new LinkedHashMap<>();
+				m.put("id", g.getId());
+				m.put("name", g.getName());
+				m.put("members", all.stream().filter(s -> s.getGroup().equals(g.getId())).count());
+				groups.add(m);
 			}
-			Map<String, Object> m = new LinkedHashMap<>();
-			m.put("id", s.getId());
-			m.put("kind", s.getKind());
-			m.put("name", s.getName());
-			m.put("values", s.getValues());
-			ServerEntry e = list().find(s.getKind());
-			// a kind that is no longer on the class path can still be listed, but not described
-			m.put("server", e == null ? null : describe(e));
-			send(res, 200, m);
+			send(res, 200, Map.of("groups", groups));
+		} else if (p.length == 2 && p[0].equals("groups")) {
+			group(res, p[1]);
 		} else {
 			res.sendError(404);
 		}
@@ -90,7 +103,7 @@ public class ApiServlet extends HttpServlet {
 				return;
 			}
 			Map<String, Object> body = body(req);
-			send(res, 200, Map.of("problems", problems(e, null, values(body))));
+			send(res, 200, Map.of("problems", problems(e, null, values(body), groupValues(text(body.get("group"))))));
 		} else if (p.length == 1 && p[0].equals("setups")) {
 			Map<String, Object> body = body(req);
 			ServerEntry e = list().find(text(body.get("kind")));
@@ -99,14 +112,24 @@ public class ApiServlet extends HttpServlet {
 				return;
 			}
 			String name = text(body.get("name"));
+			String groupId = text(body.get("group"));
 			Map<String, String> values = values(body);
-			List<Map<String, String>> problems = problems(e, name, values);
+			List<Map<String, String>> problems = setupProblems(e, name, groupId, values);
 			if (!problems.isEmpty()) {
 				send(res, 422, Map.of("problems", problems));
 				return;
 			}
-			Setup s = store().create(e.getId(), name.trim(), kept(e, values));
+			Setup s = store().create(e.getId(), name.trim(), groupId, kept(e, values, groupValues(groupId)));
 			send(res, 201, Map.of("id", s.getId()));
+		} else if (p.length == 1 && p[0].equals("groups")) {
+			Map<String, Object> body = body(req);
+			String name = text(body.get("name"));
+			if (name.trim().isEmpty()) {
+				send(res, 422, Map.of("problems", List.of(Map.of("key", "name", "message", "needs a name"))));
+				return;
+			}
+			Group g = store().createGroup(name.trim(), Map.of());
+			send(res, 201, Map.of("id", g.getId()));
 		} else {
 			res.sendError(404);
 		}
@@ -115,26 +138,119 @@ public class ApiServlet extends HttpServlet {
 	@Override
 	protected void doPut(HttpServletRequest req, HttpServletResponse res) throws IOException {
 		String[] p = path(req);
-		if (p.length != 2 || !p[0].equals("setups")) {
+		if (p.length == 2 && p[0].equals("setups")) {
+			Setup current = store().get(p[1]);
+			ServerEntry e = current == null ? null : list().find(current.getKind());
+			if (e == null) {
+				res.sendError(404);
+				return;
+			}
+			Map<String, Object> body = body(req);
+			String name = text(body.get("name"));
+			String groupId = text(body.get("group"));
+			Map<String, String> values = values(body);
+			List<Map<String, String>> problems = setupProblems(e, name, groupId, values);
+			if (!problems.isEmpty()) {
+				send(res, 422, Map.of("problems", problems));
+				return;
+			}
+			store().update(current.getId(), name.trim(), groupId, kept(e, values, groupValues(groupId)));
+			send(res, 200, Map.of("id", current.getId()));
+		} else if (p.length == 2 && p[0].equals("groups")) {
+			Group current = store().getGroup(p[1]);
+			if (current == null) {
+				res.sendError(404);
+				return;
+			}
+			Map<String, Object> body = body(req);
+			String name = text(body.get("name"));
+			Map<String, String> shared = new LinkedHashMap<>();
+			values(body).forEach((k, v) -> {
+				if (!v.trim().isEmpty()) {
+					shared.put(k, v.trim());
+				}
+			});
+			List<Map<String, String>> problems = groupProblems(current, name, shared);
+			if (!problems.isEmpty()) {
+				send(res, 422, Map.of("problems", problems));
+				return;
+			}
+			store().updateGroup(current.getId(), name.trim(), shared);
+			send(res, 200, Map.of("id", current.getId()));
+		} else {
+			res.sendError(404);
+		}
+	}
+
+	private void setup(HttpServletResponse res, String id) throws IOException {
+		Setup s = store().get(id);
+		if (s == null) {
 			res.sendError(404);
 			return;
 		}
-		Setup current = store().get(p[1]);
-		ServerEntry e = current == null ? null : list().find(current.getKind());
-		if (e == null) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("id", s.getId());
+		m.put("kind", s.getKind());
+		m.put("name", s.getName());
+		Group g = store().getGroup(s.getGroup());
+		m.put("group", g == null ? null : Map.of("id", g.getId(), "name", g.getName()));
+		m.put("values", s.getValues());
+		ServerEntry e = list().find(s.getKind());
+		// a kind that is no longer on the class path can still be listed, but not described
+		m.put("server", e == null ? null : describe(e));
+		Map<String, String> inherited = new LinkedHashMap<>();
+		if (e != null && g != null) {
+			ServerDescription.layered(e.newServer(), g.getValues(), Map.of()).forEach(inherited::put);
+		}
+		m.put("inherited", inherited);
+		send(res, 200, m);
+	}
+
+	private void group(HttpServletResponse res, String id) throws IOException {
+		Group g = store().getGroup(id);
+		if (g == null) {
 			res.sendError(404);
 			return;
 		}
-		Map<String, Object> body = body(req);
-		String name = text(body.get("name"));
-		Map<String, String> values = values(body);
-		List<Map<String, String>> problems = problems(e, name, values);
-		if (!problems.isEmpty()) {
-			send(res, 422, Map.of("problems", problems));
-			return;
+		List<Map<String, Object>> members = new ArrayList<>();
+		// the settings the members' servers have, each once, with the members it applies to
+		Map<String, Map<String, Object>> shared = new LinkedHashMap<>();
+		for (Setup s : store().list()) {
+			if (!s.getGroup().equals(id)) {
+				continue;
+			}
+			members.add(new LinkedHashMap<>(Map.of("id", s.getId(), "name", s.getName(), "kind", s.getKind())));
+			ServerEntry e = list().find(s.getKind());
+			if (e == null) {
+				continue;
+			}
+			for (Map<String, Object> d : ServerDescription.settings(e.newServer())) {
+				String bare = (String) d.get("name");
+				Map<String, Object> m = shared.get(bare);
+				if (m == null) {
+					m = new LinkedHashMap<>(d);
+					m.put("key", bare);
+					m.put("appliesTo", new ArrayList<String>());
+					shared.put(bare, m);
+				} else {
+					// servers that do not agree on a default have none to show; it is advanced only if it is for all
+					if (!m.get("default").equals(d.get("default"))) {
+						m.put("default", "");
+					}
+					m.put("advanced", (Boolean) m.get("advanced") && (Boolean) d.get("advanced"));
+				}
+				@SuppressWarnings("unchecked")
+				List<String> applies = (List<String>) m.get("appliesTo");
+				applies.add(s.getName());
+			}
 		}
-		store().update(current.getId(), name.trim(), kept(e, values));
-		send(res, 200, Map.of("id", current.getId()));
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("id", g.getId());
+		out.put("name", g.getName());
+		out.put("values", g.getValues());
+		out.put("members", members);
+		out.put("settings", new ArrayList<>(shared.values()));
+		send(res, 200, out);
 	}
 
 	private void servers(HttpServletResponse res) throws IOException {
@@ -160,35 +276,93 @@ public class ApiServlet extends HttpServlet {
 
 	/** what is wrong with a name and a set of values, by setting; the server says what is wrong with its own settings */
 	private List<Map<String, String>> problems(ServerEntry e, String name, Map<String, String> values) {
+		return problems(e, name, values, Map.of());
+	}
+
+	private List<Map<String, String>> problems(ServerEntry e, String name, Map<String, String> values,
+			Map<String, String> shared) {
 		List<Map<String, String>> ret = new ArrayList<>();
 		if (name != null && name.trim().isEmpty()) {
 			ret.add(Map.of("key", "name", "message", "needs a name"));
 		}
 		ParleyServer server = e.newServer();
-		java.util.Set<String> known = new java.util.HashSet<>();
-		for (Map<String, Object> d : ServerDescription.settings(server)) {
-			known.add((String) d.get("key"));
-		}
+		Set<String> known = ServerDescription.bareKeys(server).keySet();
 		for (String key : values.keySet()) {
 			if (!known.contains(key)) {
 				ret.add(Map.of("key", key, "message", "is not a setting of " + e.getLabel()));
 			}
 		}
-		for (SettingProblem p : server.validateSettings(values)) {
-			ret.add(Map.of("key", p.getKey(), "message", p.getMessage()));
+		// what the server will have: the group's shared settings with its own on top
+		for (SettingProblem p : server.validateSettings(ServerDescription.layered(server, shared, values))) {
+			boolean fromGroup = !values.containsKey(p.getKey());
+			ret.add(Map.of("key", p.getKey(), "message", p.getMessage() + (fromGroup ? " (it comes from the group)" : "")));
 		}
 		return ret;
 	}
 
-	/** the values that differ from the server's own defaults: a setting left at its default keeps following it */
-	private Map<String, String> kept(ServerEntry e, Map<String, String> values) {
-		Map<String, String> defaults = new LinkedHashMap<>();
-		for (Map<String, Object> d : ServerDescription.settings(e.newServer())) {
-			defaults.put((String) d.get("key"), (String) d.get("default"));
+	private List<Map<String, String>> setupProblems(ServerEntry e, String name, String groupId, Map<String, String> values) {
+		if (!groupId.isEmpty() && store().getGroup(groupId) == null) {
+			return List.of(Map.of("key", "group", "message", "is not a group"));
+		}
+		return problems(e, name, values, groupValues(groupId));
+	}
+
+	/** what is wrong with a group's name and shared settings: each member's server checks what it would get */
+	private List<Map<String, String>> groupProblems(Group group, String name, Map<String, String> shared) {
+		List<Map<String, String>> ret = new ArrayList<>();
+		if (name.trim().isEmpty()) {
+			ret.add(Map.of("key", "name", "message", "needs a name"));
+		}
+		Set<String> offered = new java.util.HashSet<>();
+		List<String> reported = new ArrayList<>();
+		for (Setup s : store().list()) {
+			if (!s.getGroup().equals(group.getId())) {
+				continue;
+			}
+			ServerEntry e = list().find(s.getKind());
+			if (e == null) {
+				continue;
+			}
+			ParleyServer server = e.newServer();
+			Map<String, String> bare = ServerDescription.bareKeys(server);
+			offered.addAll(bare.values());
+			Map<String, String> effective = ServerDescription.layered(server, shared, s.getValues());
+			for (SettingProblem p : server.validateSettings(effective)) {
+				// only a problem with a value that comes from the group; a member's own value wins over it
+				String key = bare.get(p.getKey());
+				if (key != null && shared.containsKey(key) && !s.getValues().containsKey(p.getKey())
+						&& !reported.contains(key + "|" + p.getMessage())) {
+					reported.add(key + "|" + p.getMessage());
+					ret.add(Map.of("key", key, "message", p.getMessage() + " (for " + s.getName() + ")"));
+				}
+			}
+		}
+		for (String key : shared.keySet()) {
+			if (!offered.contains(key)) {
+				ret.add(Map.of("key", key, "message", "is not a setting of any server in this group"));
+			}
+		}
+		return ret;
+	}
+
+	private Map<String, String> groupValues(String groupId) {
+		Group g = groupId.isEmpty() ? null : store().getGroup(groupId);
+		return g == null ? Map.of() : g.getValues();
+	}
+
+	/** the values that differ from what the server would have anyway: the group's value, else the server's default */
+	private Map<String, String> kept(ServerEntry e, Map<String, String> values, Map<String, String> shared) {
+		ParleyServer server = e.newServer();
+		Map<String, String> bare = ServerDescription.bareKeys(server);
+		Map<String, String> baseline = new LinkedHashMap<>();
+		for (Map<String, Object> d : ServerDescription.settings(server)) {
+			String key = (String) d.get("key");
+			String fromGroup = shared.get(bare.get(key));
+			baseline.put(key, fromGroup != null && !fromGroup.trim().isEmpty() ? fromGroup.trim() : (String) d.get("default"));
 		}
 		Map<String, String> ret = new LinkedHashMap<>();
 		values.forEach((k, v) -> {
-			if (!v.trim().isEmpty() && !v.trim().equals(defaults.get(k))) {
+			if (!v.trim().isEmpty() && !v.trim().equals(baseline.get(k))) {
 				ret.put(k, v.trim());
 			}
 		});

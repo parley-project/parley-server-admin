@@ -9,11 +9,11 @@ walks the administrator through installing a server (pick it, name it, set its s
 of an installed server to look at and change. Everything about a server comes from the server: the kinds come from the
 `META-INF/services/us.bringardner.parley.net.server.ParleyServer` files of the jars on the class path, and the settings
 (label, description, type, default, required, advanced, allowed words, range) come from a server of that kind that is
-made and not started. Starting and stopping are not here yet.
+made and not started. The administrator can put installed servers in groups (the mail suite, say); a group has settings its servers share, kept by bare key (`dataStore`) and applied to each member that has that setting, under the member's own values. Starting and stopping are not here yet.
 
 What is installed is kept in a folder (the system property `parley.admin.folder`, or `.parley-server-admin` in the home
 folder of the user that runs Tomcat): `setups.txt` has one line, `uuid,kind,name`, for each, and `<uuid>.properties`
-holds the settings that differ from the server's defaults.
+holds the settings that differ from what the server would have anyway (its default, or its group's value). The line also names the group, and `groups.txt` has one line, `uuid,name`, for each group, with the shared settings in `<uuid>.properties`.
 
 - Java 11 or later, Tomcat 10.1 or later (Jakarta Servlet 6.0)
 - Apache License 2.0

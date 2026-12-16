@@ -18,8 +18,9 @@ import us.bringardner.parley.files.FileSource;
 
 /**
  * The admin's own record of what is installed. A folder holds one file, {@value #INDEX}, with one line for each
- * installed server: {@code uuid,kind,name}, the name written so that it holds no comma or line break (URL encoded),
- * and one settings file, {@code <uuid>.properties}, for each. The settings file holds only the settings that were set;
+ * installed server: {@code uuid,kind,name,group}, the name written so that it holds no comma or line break (URL
+ * encoded) and the group the id of a group or empty, and one settings file, {@code <uuid>.properties}, for each. The
+ * groups are in {@value #GROUPS}, one line {@code uuid,name} for each, with one settings file for each as well. The settings file holds only the settings that were set;
  * a setting that is not in it has the server's default. The UUID is the identity of an installed server, so a rename
  * changes the index and nothing else.
  */
@@ -30,6 +31,9 @@ public class SetupStore {
 
 	/** The name of the index file */
 	public static final String INDEX = "setups.txt";
+
+	/** The name of the file that lists the groups */
+	public static final String GROUPS = "groups.txt";
 
 	private final FileSource folder;
 
@@ -50,7 +54,7 @@ public class SetupStore {
 		try {
 			List<Setup> ret = new ArrayList<>();
 			for (String[] line : readIndex()) {
-				ret.add(new Setup(line[0], line[1], line[2], readValues(line[0])));
+				ret.add(new Setup(line[0], line[1], line[2], line[3], readValues(line[0])));
 			}
 			return ret;
 		} catch (IOException e) {
@@ -77,13 +81,23 @@ public class SetupStore {
 	 * @return what was kept, with the id that was made for it
 	 */
 	public synchronized Setup create(String kind, String name, Map<String, String> values) {
+		return create(kind, name, "", values);
+	}
+
+	/**
+	 * Keep a new installed server.
+	 *
+	 * @param group the id of the group it is in, empty for none
+	 * @see #create(String, String, Map)
+	 */
+	public synchronized Setup create(String kind, String name, String group, Map<String, String> values) {
 		try {
 			String id = UUID.randomUUID().toString();
 			List<String[]> index = readIndex();
 			writeValues(id, values);
-			index.add(new String[] { id, kind, name });
+			index.add(new String[] { id, kind, name, group == null ? "" : group });
 			writeIndex(index);
-			return new Setup(id, kind, name, values);
+			return new Setup(id, kind, name, group, values);
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}
@@ -95,20 +109,122 @@ public class SetupStore {
 	 * @return what was kept, null if there is no server with that id
 	 */
 	public synchronized Setup update(String id, String name, Map<String, String> values) {
+		Setup s = get(id);
+		return s == null ? null : update(id, name, s.getGroup(), values);
+	}
+
+	/**
+	 * Change the name, the group and the settings of an installed server; its id and kind stay.
+	 *
+	 * @param group the id of its group, empty for none
+	 * @return what was kept, null if there is no server with that id
+	 */
+	public synchronized Setup update(String id, String name, String group, Map<String, String> values) {
 		try {
 			List<String[]> index = readIndex();
 			for (String[] line : index) {
 				if (line[0].equals(id)) {
 					writeValues(id, values);
 					line[2] = name;
+					line[3] = group == null ? "" : group;
 					writeIndex(index);
-					return new Setup(id, line[1], name, values);
+					return new Setup(id, line[1], name, line[3], values);
 				}
 			}
 			return null;
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}
+	}
+
+	/** @return every group, in the order they were made */
+	public synchronized List<Group> listGroups() {
+		try {
+			List<Group> ret = new ArrayList<>();
+			for (String[] line : readGroups()) {
+				ret.add(new Group(line[0], line[1], readValues(line[0])));
+			}
+			return ret;
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
+	/** @return the group with that id, null if there is none */
+	public synchronized Group getGroup(String id) {
+		for (Group g : listGroups()) {
+			if (g.getId().equals(id)) {
+				return g;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Keep a new group.
+	 *
+	 * @param values the settings its members share, by bare key
+	 */
+	public synchronized Group createGroup(String name, Map<String, String> values) {
+		try {
+			String id = UUID.randomUUID().toString();
+			List<String[]> groups = readGroups();
+			writeValues(id, values);
+			groups.add(new String[] { id, name });
+			writeGroups(groups);
+			return new Group(id, name, values);
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
+	/** @return what was kept, null if there is no group with that id */
+	public synchronized Group updateGroup(String id, String name, Map<String, String> values) {
+		try {
+			List<String[]> groups = readGroups();
+			for (String[] line : groups) {
+				if (line[0].equals(id)) {
+					writeValues(id, values);
+					line[1] = name;
+					writeGroups(groups);
+					return new Group(id, name, values);
+				}
+			}
+			return null;
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
+	private List<String[]> readGroups() throws IOException {
+		List<String[]> ret = new ArrayList<>();
+		FileSource file = folder.getChild(GROUPS);
+		if (!file.exists()) {
+			return ret;
+		}
+		String text;
+		try (InputStream in = file.getInputStream()) {
+			text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+		}
+		for (String line : text.split("\n")) {
+			if (line.trim().isEmpty() || line.startsWith("#")) {
+				continue;
+			}
+			String[] f = line.split(",", 2);
+			if (f.length < 2) {
+				throw new IOException("A line of " + file + " is not uuid,name: " + line);
+			}
+			ret.add(new String[] { f[0], URLDecoder.decode(f[1].trim(), StandardCharsets.UTF_8) });
+		}
+		return ret;
+	}
+
+	private void writeGroups(List<String[]> groups) throws IOException {
+		StringBuilder buf = new StringBuilder("# uuid,name\n");
+		for (String[] line : groups) {
+			buf.append(line[0]).append(',').append(URLEncoder.encode(line[1], StandardCharsets.UTF_8)).append('\n');
+		}
+		replace(folder.getChild(GROUPS), buf.toString().getBytes(StandardCharsets.UTF_8));
 	}
 
 	private List<String[]> readIndex() throws IOException {
@@ -125,20 +241,22 @@ public class SetupStore {
 			if (line.trim().isEmpty() || line.startsWith("#")) {
 				continue;
 			}
-			String[] f = line.split(",", 3);
+			String[] f = line.split(",", -1);
 			if (f.length < 3) {
-				throw new IOException("A line of " + file + " is not uuid,kind,name: " + line);
+				throw new IOException("A line of " + file + " is not uuid,kind,name,group: " + line);
 			}
-			ret.add(new String[] { f[0], f[1], URLDecoder.decode(f[2].trim(), StandardCharsets.UTF_8) });
+			// a line from before there were groups has no fourth field
+			ret.add(new String[] { f[0], f[1], URLDecoder.decode(f[2].trim(), StandardCharsets.UTF_8),
+					f.length > 3 ? f[3].trim() : "" });
 		}
 		return ret;
 	}
 
 	private void writeIndex(List<String[]> index) throws IOException {
-		StringBuilder buf = new StringBuilder("# uuid,kind,name\n");
+		StringBuilder buf = new StringBuilder("# uuid,kind,name,group\n");
 		for (String[] line : index) {
 			buf.append(line[0]).append(',').append(line[1]).append(',')
-					.append(URLEncoder.encode(line[2], StandardCharsets.UTF_8)).append('\n');
+					.append(URLEncoder.encode(line[2], StandardCharsets.UTF_8)).append(',').append(line[3]).append('\n');
 		}
 		replace(folder.getChild(INDEX), buf.toString().getBytes(StandardCharsets.UTF_8));
 	}

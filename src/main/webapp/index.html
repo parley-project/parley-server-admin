@@ -24,6 +24,13 @@
 		<h2>Installed servers</h2>
 		<div id="installed"></div>
 		<p class="actions"><a class="button" href="#/install">Install a server</a></p>
+		<h2>Groups</h2>
+		<p class="note">A group is a purpose you name, such as a mail suite. Its servers share the settings you give the group.</p>
+		<div id="groups"></div>
+		<p class="actions">
+			<input id="newGroup" type="text" autocomplete="off" placeholder="Name of a new group" aria-label="Name of a new group">
+			<button id="addGroup" type="button">Add a group</button>
+		</p>
 		<p id="location" class="note"></p>
 	</section>
 
@@ -40,6 +47,7 @@
 			<input id="name" type="text" autocomplete="off">
 			<p class="note">The name is only for you. It can be changed later.</p>
 			<p id="nameProblem" class="problem" hidden></p>
+			<div id="groupChoice"></div>
 		</div>
 		<div id="step3" hidden>
 			<div id="installSettings"></div>
@@ -51,6 +59,16 @@
 			<button id="back" type="button">Back</button>
 			<button id="next" type="button">Next</button>
 			<a class="cancel" href="#/">Cancel</a>
+		</p>
+	</section>
+
+	<!-- one group: its name, its servers and the settings they share -->
+	<section id="groupPage" class="card" hidden>
+		<h2 id="groupTitle"></h2>
+		<div id="groupForm"></div>
+		<p class="actions">
+			<button id="saveGroup" type="button">Save</button>
+			<a class="cancel" href="#/">Back to the list</a>
 		</p>
 	</section>
 

@@ -1,6 +1,7 @@
 package us.bringardner.parley.server.admin;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -263,5 +264,77 @@ class WebAppTest {
 	@Test
 	void anUnknownApiPathIsNotFound() throws Exception {
 		assertEquals(404, get("/api/nothing").statusCode());
+	}
+
+	private String idOf(Response r) throws Exception {
+		return JSON.readTree(r.body()).get("id").asText();
+	}
+
+	@Test
+	void groupsShareSettingsWithTheirMembers() throws Exception {
+		JsonNode port = settingEnding(".port");
+		String key = port.get("key").asText();
+		String dflt = port.get("default").asText();
+
+		String group = idOf(send("POST", "/api/groups", "{\"name\":\"Suite\"}"));
+		assertEquals(422, send("POST", "/api/groups", "{\"name\":\" \"}").statusCode(), "a group needs a name");
+
+		// a group with no servers has nothing to offer to share
+		JsonNode empty = JSON.readTree(get("/api/groups/" + group).body());
+		assertEquals(0, empty.get("members").size());
+		assertEquals(0, empty.get("settings").size());
+
+		String a = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{}}"));
+		String b = idOf(send("POST", "/api/setups", "{\"kind\":\"IrcServer\",\"name\":\"second\",\"group\":\"" + group + "\",\"settings\":{}}"));
+		assertEquals(2, JSON.readTree(get("/api/groups").body()).get("groups").get(0).get("members").asInt());
+
+		// the settings the members' servers have, each once, with the members it applies to
+		JsonNode g = JSON.readTree(get("/api/groups/" + group).body());
+		JsonNode shared = null;
+		for (JsonNode s : g.get("settings")) {
+			if (s.get("key").asText().equals("port")) {
+				shared = s;
+			}
+		}
+		assertNotNull(shared, "both servers have a port, offered once by its bare key");
+		assertEquals(2, shared.get("appliesTo").size());
+
+		// a group's value reaches every member that has the setting
+		Response saved = send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"port\":\"7000\"}}");
+		assertEquals(200, saved.statusCode(), saved.body());
+		JsonNode one = JSON.readTree(get("/api/setups/" + a).body());
+		assertEquals("7000", one.get("inherited").get(key).asText());
+		assertEquals(0, one.get("values").size(), "the member keeps nothing of its own");
+		assertEquals("Suite", one.get("group").get("name").asText());
+		assertEquals("7000", JSON.readTree(get("/api/setups/" + b).body()).get("inherited").get("parley.irc.port").asText());
+
+		// a member's own value wins, and a value equal to what the group gives is not kept as its own
+		assertEquals(200, send("PUT", "/api/setups/" + a, "{\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{\"" + key + "\":\"7100\"}}").statusCode());
+		assertEquals("7100", JSON.readTree(get("/api/setups/" + a).body()).get("values").get(key).asText());
+		assertEquals(200, send("PUT", "/api/setups/" + a, "{\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{\"" + key + "\":\"7000\"}}").statusCode());
+		assertEquals(0, JSON.readTree(get("/api/setups/" + a).body()).get("values").size());
+		// the server's own default is kept when the group gives another one
+		assertEquals(200, send("PUT", "/api/setups/" + a, "{\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{\"" + key + "\":\"" + dflt + "\"}}").statusCode());
+		assertEquals(dflt, JSON.readTree(get("/api/setups/" + a).body()).get("values").get(key).asText());
+
+		// leaving the group gives the server its defaults again
+		assertEquals(200, send("PUT", "/api/setups/" + b, "{\"name\":\"second\",\"group\":\"\",\"settings\":{}}").statusCode());
+		JsonNode left = JSON.readTree(get("/api/setups/" + b).body());
+		assertEquals(0, left.get("inherited").size());
+		assertTrue(left.get("group").isNull());
+	}
+
+	@Test
+	void theMembersServersCheckWhatAGroupShares() throws Exception {
+		String group = idOf(send("POST", "/api/groups", "{\"name\":\"Suite\"}"));
+		send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{}}");
+		Response bad = send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"port\":\"abc\",\"nonsense\":\"1\"}}");
+		assertEquals(422, bad.statusCode());
+		JsonNode problems = JSON.readTree(bad.body()).get("problems");
+		assertEquals(2, problems.size(), bad.body());
+		assertTrue(bad.body().contains("for first"), "it says which server refused it: " + bad.body());
+		assertEquals(0, JSON.readTree(get("/api/groups/" + group).body()).get("values").size(), "nothing was kept");
+		assertEquals(422, send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"x\",\"group\":\"not-a-group\",\"settings\":{}}").statusCode());
+		assertEquals(404, get("/api/groups/none").statusCode());
 	}
 }

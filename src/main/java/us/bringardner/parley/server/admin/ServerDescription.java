@@ -18,6 +18,40 @@ public final class ServerDescription {
 	}
 
 	/**
+	 * The settings a server gets when it is in a group: the group's shared settings (by bare key) for each setting the
+	 * server has with that key, and the server's own values (by full name) over them. A setting in neither is left out,
+	 * so it has the server's default.
+	 *
+	 * @param server a server that has not been started
+	 * @param shared the group's settings by bare key, empty for none
+	 * @param own    the server's own settings by full name
+	 * @return the settings by full name
+	 */
+	public static Map<String, String> layered(ParleyServer server, Map<String, String> shared, Map<String, String> own) {
+		Map<String, String> ret = new LinkedHashMap<>();
+		for (SettingDescriptor d : server.getSettingDescriptors()) {
+			String v = shared.get(d.getKey());
+			if (v != null && !v.trim().isEmpty()) {
+				ret.put(server.propertyName(d.getKey()), v.trim());
+			}
+		}
+		ret.putAll(own);
+		return ret;
+	}
+
+	/**
+	 * @param server a server that has not been started
+	 * @return the full names of its settings, each with its bare key
+	 */
+	public static Map<String, String> bareKeys(ParleyServer server) {
+		Map<String, String> ret = new LinkedHashMap<>();
+		for (SettingDescriptor d : server.getSettingDescriptors()) {
+			ret.put(server.propertyName(d.getKey()), d.getKey());
+		}
+		return ret;
+	}
+
+	/**
 	 * @param server a server that has not been started
 	 * @return its settings in the order it lists them: full name, label, description, type, default, whether it is
 	 *         required, whether it is advanced, and the words, range and unit if it has them
@@ -27,6 +61,8 @@ public final class ServerDescription {
 		for (SettingDescriptor d : server.getSettingDescriptors()) {
 			Map<String, Object> m = new LinkedHashMap<>();
 			m.put("key", server.propertyName(d.getKey()));
+			// the key without the server's prefix: what a group's shared setting is called
+			m.put("name", d.getKey());
 			m.put("label", d.getLabel());
 			m.put("description", d.getDescription());
 			m.put("type", d.getType().name().toLowerCase());
