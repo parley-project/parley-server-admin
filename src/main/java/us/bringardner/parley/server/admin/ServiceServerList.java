@@ -7,12 +7,12 @@ import java.util.Map;
 import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
 
-import us.bringardner.parley.net.server.AbstractNetServer;
+import us.bringardner.parley.net.server.ParleyServer;
 import us.bringardner.parley.plugin.Plugins;
 
 /**
  * The servers that can be installed are the ones the jars on the class path (and the plugins) list in
- * {@code META-INF/services/us.bringardner.parley.net.server.AbstractNetServer}, the way file systems list their
+ * {@code META-INF/services/us.bringardner.parley.net.server.ParleyServer}, the way file systems list their
  * {@code FileSourceFactory}. A server's id and its label in the drop down are the last part of its class name, as it
  * is written ({@code FtpServer}). The servers are not made to list them: only their classes are read.
  */
@@ -30,13 +30,13 @@ public class ServiceServerList implements ServerList {
 	@Override
 	public List<ServerEntry> list() {
 		Map<String, ServerEntry> found = new LinkedHashMap<>();
-		ServiceLoader<AbstractNetServer> loader = Plugins.services(AbstractNetServer.class);
-		for (java.util.Iterator<ServiceLoader.Provider<AbstractNetServer>> it = loader.stream().iterator();;) {
+		ServiceLoader<ParleyServer> loader = Plugins.services(ParleyServer.class);
+		for (java.util.Iterator<ServiceLoader.Provider<ParleyServer>> it = loader.stream().iterator();;) {
 			try {
 				if (!it.hasNext()) {
 					break;
 				}
-				Class<? extends AbstractNetServer> type = it.next().type();
+				Class<? extends ParleyServer> type = it.next().type();
 				String id = idOf(type);
 				found.putIfAbsent(id, new ServerEntry(id, id, ""));
 			} catch (ServiceConfigurationError | LinkageError e) {
