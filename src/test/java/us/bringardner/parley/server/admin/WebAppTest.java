@@ -96,8 +96,8 @@ class WebAppTest {
 	}
 
 	@BeforeEach
-	void noList() {
-		server.getContext().getServletContext().setAttribute(ServerList.ATTRIBUTE, null);
+	void theListTheListenerMade() {
+		server.getContext().getServletContext().setAttribute(ServerList.ATTRIBUTE, new ServiceServerList());
 	}
 
 	@Test
@@ -134,8 +134,19 @@ class WebAppTest {
 
 	@Test
 	void withNoListTheApiOffersNothing() throws Exception {
+		server.getContext().getServletContext().setAttribute(ServerList.ATTRIBUTE, null);
 		JsonNode servers = new ObjectMapper().readTree(get("/api/servers").body()).get("servers");
 		assertEquals(0, servers.size());
+	}
+
+	@Test
+	void theServersThatModulesListAreOfferedByDefault() throws Exception {
+		JsonNode servers = new ObjectMapper().readTree(get("/api/servers").body()).get("servers");
+		boolean found = false;
+		for (JsonNode s : servers) {
+			found |= s.get("id").asText().equals("SampleServer");
+		}
+		assertTrue(found, "SampleServer is in the test's META-INF/services: " + servers);
 	}
 
 	@Test

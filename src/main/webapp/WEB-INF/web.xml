@@ -6,6 +6,10 @@
 
 	<display-name>Parley Server Admin</display-name>
 
+	<listener>
+		<listener-class>us.bringardner.parley.server.admin.web.AdminContextListener</listener-class>
+	</listener>
+
 	<servlet>
 		<servlet-name>api</servlet-name>
 		<servlet-class>us.bringardner.parley.server.admin.web.ApiServlet</servlet-class>
