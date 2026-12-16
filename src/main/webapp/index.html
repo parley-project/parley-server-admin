@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parley Server Admin</title>
+<link rel="icon" type="image/png" href="brand/parley-icon-32.png">
+<link rel="stylesheet" href="parley-look/look.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body class="parley-look-page">
+<header class="bar">
+	<img class="logo" src="brand/parley-icon-48.png" alt="Parley" width="40" height="40">
+	<h1>Parley Server Admin</h1>
+	<span class="spacer"></span>
+	<span id="look"></span>
+</header>
+<main>
+	<section class="card">
+		<label for="server">Install a server</label>
+		<select id="server" disabled><option>Loading…</option></select>
+		<p id="description" class="note"></p>
+		<p id="problem" class="problem" hidden></p>
+	</section>
+</main>
+<script src="parley-look/look.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
