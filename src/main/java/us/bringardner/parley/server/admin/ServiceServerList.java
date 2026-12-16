@@ -38,7 +38,7 @@ public class ServiceServerList implements ServerList {
 				}
 				Class<? extends ParleyServer> type = it.next().type();
 				String id = idOf(type);
-				found.putIfAbsent(id, new ServerEntry(id, id, ""));
+				found.putIfAbsent(id, new ServerEntry(id, id, "", type));
 			} catch (ServiceConfigurationError | LinkageError e) {
 				// a server that can't be loaded is left out; the others are still offered
 				System.getLogger(ServiceServerList.class.getName()).log(System.Logger.Level.WARNING,

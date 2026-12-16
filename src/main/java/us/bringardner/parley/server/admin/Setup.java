@@ -1,0 +1,44 @@
+package us.bringardner.parley.server.admin;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * One installed server: the id the admin made for it (a UUID, used only inside the admin), the kind of server it is,
+ * the name the administrator gave it, and the settings that were set. A setting that is not in the map has the server's
+ * own default.
+ */
+public final class Setup {
+
+	private final String id;
+	private final String kind;
+	private final String name;
+	private final Map<String, String> values;
+
+	public Setup(String id, String kind, String name, Map<String, String> values) {
+		this.id = id;
+		this.kind = kind;
+		this.name = name;
+		this.values = Collections.unmodifiableMap(new LinkedHashMap<>(values));
+	}
+
+	public String getId() {
+		return id;
+	}
+
+	/** @return the id of the kind of server, as {@link ServerEntry#getId()} gives it */
+	public String getKind() {
+		return kind;
+	}
+
+	/** @return the name the administrator gave it; it names nothing else, so a rename changes no file */
+	public String getName() {
+		return name;
+	}
+
+	/** @return the settings that were set, by full name */
+	public Map<String, String> getValues() {
+		return values;
+	}
+}

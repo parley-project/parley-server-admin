@@ -11,16 +11,58 @@
 <body class="parley-look-page">
 <header class="bar">
 	<img class="logo" src="brand/parley-icon-48.png" alt="Parley" width="40" height="40">
-	<h1>Parley Server Admin</h1>
+	<h1><a href="#/">Parley Server Admin</a></h1>
 	<span class="spacer"></span>
 	<span id="look"></span>
 </header>
 <main>
-	<section class="card">
-		<label for="server">Install a server</label>
-		<select id="server" disabled><option>Loading…</option></select>
-		<p id="description" class="note"></p>
-		<p id="problem" class="problem" hidden></p>
+	<p id="problem" class="problem" hidden></p>
+	<p id="flash" class="flash" hidden></p>
+
+	<!-- what is installed -->
+	<section id="home" class="card" hidden>
+		<h2>Installed servers</h2>
+		<div id="installed"></div>
+		<p class="actions"><a class="button" href="#/install">Install a server</a></p>
+		<p id="location" class="note"></p>
+	</section>
+
+	<!-- installing a server: four steps -->
+	<section id="wizard" class="card" hidden>
+		<ol id="steps" class="steps"></ol>
+		<div id="step1" hidden>
+			<label for="server">Which server?</label>
+			<select id="server" disabled><option>Loading…</option></select>
+			<p id="description" class="note"></p>
+		</div>
+		<div id="step2" hidden>
+			<label for="name">What do you call it?</label>
+			<input id="name" type="text" autocomplete="off">
+			<p class="note">The name is only for you. It can be changed later.</p>
+			<p id="nameProblem" class="problem" hidden></p>
+		</div>
+		<div id="step3" hidden>
+			<div id="installSettings"></div>
+		</div>
+		<div id="step4" hidden>
+			<div id="review"></div>
+		</div>
+		<p class="actions">
+			<button id="back" type="button">Back</button>
+			<button id="next" type="button">Next</button>
+			<a class="cancel" href="#/">Cancel</a>
+		</p>
+	</section>
+
+	<!-- one installed server: its settings, to see and to change -->
+	<section id="setup" class="card" hidden>
+		<h2 id="setupTitle"></h2>
+		<p id="setupState" class="note"></p>
+		<div id="setupForm"></div>
+		<p class="actions">
+			<button id="save" type="button">Save</button>
+			<a class="cancel" href="#/">Back to the list</a>
+		</p>
 	</section>
 </main>
 <script src="parley-look/look.js"></script>

@@ -92,7 +92,6 @@
 			<groupId>us.bringardner.parley</groupId>
 			<artifactId>parley-files</artifactId>
 			<version>${project.version}</version>
-			<scope>test</scope>
 		</dependency>
 	</dependencies>
 

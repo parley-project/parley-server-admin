@@ -4,9 +4,16 @@ A web application that installs, configures and runs Parley servers of any kind 
 protocol: a server describes itself and the application does the rest. It is meant to replace
 [parley-mail-admin](../parley-mail-admin), which has each server's details built in.
 
-Where it stands: the page has the Parley look (parley-brand's `/parley-look/` files) and one drop down, the servers that
-can be installed. The list comes from a `ServerList` (the servlet context attribute
-`us.bringardner.parley.server.admin.ServerList`); `GET api/servers` returns it as JSON.
+Where it stands: the page has the Parley look (parley-brand's `/parley-look/` files). It lists what is installed,
+walks the administrator through installing a server (pick it, name it, set its settings, review), and shows the settings
+of an installed server to look at and change. Everything about a server comes from the server: the kinds come from the
+`META-INF/services/us.bringardner.parley.net.server.ParleyServer` files of the jars on the class path, and the settings
+(label, description, type, default, required, advanced, allowed words, range) come from a server of that kind that is
+made and not started. Starting and stopping are not here yet.
+
+What is installed is kept in a folder (the system property `parley.admin.folder`, or `.parley-server-admin` in the home
+folder of the user that runs Tomcat): `setups.txt` has one line, `uuid,kind,name`, for each, and `<uuid>.properties`
+holds the settings that differ from the server's defaults.
 
 - Java 11 or later, Tomcat 10.1 or later (Jakarta Servlet 6.0)
 - Apache License 2.0

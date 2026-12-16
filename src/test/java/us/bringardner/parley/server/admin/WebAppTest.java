@@ -96,8 +96,118 @@ class WebAppTest {
 	}
 
 	@BeforeEach
-	void theListTheListenerMade() {
+	void theListTheListenerMade() throws IOException {
 		server.getContext().getServletContext().setAttribute(ServerList.ATTRIBUTE, new ServiceServerList());
+		// each test starts with nothing installed
+		server.getContext().getServletContext().setAttribute(SetupStore.ATTRIBUTE,
+				new SetupStore(base.getChild("installed-" + System.nanoTime())));
+	}
+
+	private Response send(String method, String path, String json) throws Exception {
+		HttpURLConnection c = (HttpURLConnection) new URL("http://localhost:" + server.getPort() + PATH + path).openConnection();
+		try {
+			c.setRequestMethod(method);
+			c.setDoOutput(true);
+			c.setRequestProperty("Content-Type", "application/json");
+			try (java.io.OutputStream out = c.getOutputStream()) {
+				out.write(json.getBytes(StandardCharsets.UTF_8));
+			}
+			int status = c.getResponseCode();
+			try (InputStream in = status < 400 ? c.getInputStream() : c.getErrorStream()) {
+				String body = in == null ? "" : new String(in.readAllBytes(), StandardCharsets.UTF_8);
+				return new Response(status, body, c.getHeaderFields());
+			}
+		} finally {
+			c.disconnect();
+		}
+	}
+
+	private static final ObjectMapper JSON = new ObjectMapper();
+
+	/** the full name of a setting of SampleServer, found by what the server says, not by knowing it */
+	private JsonNode settingEnding(String end) throws Exception {
+		for (JsonNode s : JSON.readTree(get("/api/servers/SampleServer").body()).get("settings")) {
+			if (s.get("key").asText().endsWith(end)) {
+				return s;
+			}
+		}
+		throw new AssertionError("SampleServer has no setting that ends with " + end);
+	}
+
+	@Test
+	void aServerIsDescribedByItsOwnSettings() throws Exception {
+		JsonNode d = JSON.readTree(get("/api/servers/SampleServer").body());
+		assertEquals("SampleServer", d.get("id").asText());
+		JsonNode port = settingEnding(".port");
+		assertEquals("whole_number", port.get("type").asText());
+		assertTrue(!port.get("label").asText().isEmpty());
+		assertTrue(d.get("settings").size() > 5, "the server's own descriptors are all offered");
+		assertEquals(404, get("/api/servers/NoSuchServer").statusCode());
+	}
+
+	@Test
+	void aServerFromAnotherModuleIsDescribedTheSameWay() throws Exception {
+		JsonNode d = JSON.readTree(get("/api/servers/IrcServer").body());
+		assertTrue(d.get("settings").size() > 5, "IrcServer says what its settings are: " + d);
+	}
+
+	@Test
+	void theServerSaysWhatIsWrongWithSettings() throws Exception {
+		String key = settingEnding(".port").get("key").asText();
+		JsonNode bad = JSON.readTree(send("POST", "/api/servers/SampleServer/check", "{\"settings\":{\"" + key + "\":\"abc\"}}").body());
+		assertEquals(1, bad.get("problems").size());
+		assertEquals(key, bad.get("problems").get(0).get("key").asText());
+		JsonNode good = JSON.readTree(send("POST", "/api/servers/SampleServer/check", "{\"settings\":{\"" + key + "\":\"4321\"}}").body());
+		assertEquals(0, good.get("problems").size());
+	}
+
+	@Test
+	void aServerIsInstalledViewedAndChanged() throws Exception {
+		String key = settingEnding(".port").get("key").asText();
+		assertEquals(0, JSON.readTree(get("/api/setups").body()).get("setups").size());
+
+		Response made = send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"Test, one\",\"settings\":{\"" + key + "\":\"4321\"}}");
+		assertEquals(201, made.statusCode());
+		String id = JSON.readTree(made.body()).get("id").asText();
+		assertEquals(36, id.length(), "the id is a UUID");
+
+		JsonNode list = JSON.readTree(get("/api/setups").body()).get("setups");
+		assertEquals(1, list.size());
+		assertEquals("Test, one", list.get(0).get("name").asText());
+		assertEquals("SampleServer", list.get(0).get("kind").asText());
+
+		JsonNode one = JSON.readTree(get("/api/setups/" + id).body());
+		assertEquals("4321", one.get("values").get(key).asText());
+		assertTrue(one.get("server").get("settings").size() > 5, "the settings come with it, to show and to change");
+
+		Response changed = send("PUT", "/api/setups/" + id, "{\"name\":\"Renamed\",\"settings\":{\"" + key + "\":\"4400\"}}");
+		assertEquals(200, changed.statusCode());
+		one = JSON.readTree(get("/api/setups/" + id).body());
+		assertEquals("Renamed", one.get("name").asText());
+		assertEquals("4400", one.get("values").get(key).asText());
+		assertEquals(1, JSON.readTree(get("/api/setups").body()).get("setups").size(), "a rename makes no second one");
+	}
+
+	@Test
+	void aSettingLeftAtItsDefaultIsNotKept() throws Exception {
+		JsonNode port = settingEnding(".port");
+		String key = port.get("key").asText();
+		String dflt = port.get("default").asText();
+		String id = JSON.readTree(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"d\",\"settings\":{\"" + key + "\":\"" + dflt + "\"}}").body()).get("id").asText();
+		assertEquals(0, JSON.readTree(get("/api/setups/" + id).body()).get("values").size());
+	}
+
+	@Test
+	void nothingIsInstalledWithSettingsTheServerRefuses() throws Exception {
+		String key = settingEnding(".port").get("key").asText();
+		Response r = send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"x\",\"settings\":{\"" + key + "\":\"abc\",\"nonsense\":\"1\"}}");
+		assertEquals(422, r.statusCode());
+		JsonNode problems = JSON.readTree(r.body()).get("problems");
+		assertEquals(2, problems.size(), "the refused port and the setting the server does not have: " + r.body());
+		assertEquals(0, JSON.readTree(get("/api/setups").body()).get("setups").size());
+		assertEquals(422, send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"  \",\"settings\":{}}").statusCode(), "a name is needed");
+		assertEquals(404, send("POST", "/api/setups", "{\"kind\":\"NoSuchServer\",\"name\":\"x\",\"settings\":{}}").statusCode());
+		assertEquals(404, send("PUT", "/api/setups/not-there", "{\"name\":\"x\",\"settings\":{}}").statusCode());
 	}
 
 	@Test
@@ -106,7 +216,7 @@ class WebAppTest {
 		assertEquals(200, page.statusCode());
 		assertTrue(page.body().contains("parley-look/look.css"));
 		assertTrue(page.body().contains("parley-look/look.js"));
-		assertEquals(1, page.body().split("<select", -1).length - 1, "exactly one drop down");
+		assertEquals(1, page.body().split("<select", -1).length - 1, "exactly one drop down, the one that picks the server to install");
 		assertTrue(page.body().contains("id=\"server\""));
 	}
 

@@ -1,0 +1,81 @@
+package us.bringardner.parley.server.admin;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import us.bringardner.parley.files.FileSource;
+import us.bringardner.parley.files.FileSourceFactory;
+
+class SetupStoreTest {
+
+	private FileSource folder;
+
+	@BeforeEach
+	void folder() throws IOException {
+		folder = FileSourceFactory.fileProxyFactory.getTempDirectory().getChild("setup-store-test-" + System.nanoTime());
+	}
+
+	@AfterEach
+	void clean() throws IOException {
+		delete(folder);
+	}
+
+	private static void delete(FileSource f) throws IOException {
+		if (f.exists()) {
+			if (f.isDirectory()) {
+				for (FileSource child : f.listFiles()) {
+					delete(child);
+				}
+			}
+			f.delete();
+		}
+	}
+
+	@Test
+	void nothingIsInstalledInAFolderThatDoesNotExist() {
+		assertEquals(0, new SetupStore(folder).list().size());
+		assertNull(new SetupStore(folder).get("none"));
+	}
+
+	@Test
+	void whatIsInstalledIsThereForANewStore() {
+		Map<String, String> values = new LinkedHashMap<>();
+		values.put("parley.x.port", "99");
+		values.put("parley.x.text", "a=b, c\nd");
+		Setup made = new SetupStore(folder).create("FtpServer", "Line one,\ntwo", values);
+
+		// a new store over the same folder: what is kept is in the files, not in the object
+		List<Setup> list = new SetupStore(folder).list();
+		assertEquals(1, list.size());
+		assertEquals(made.getId(), list.get(0).getId());
+		assertEquals("FtpServer", list.get(0).getKind());
+		assertEquals("Line one,\ntwo", list.get(0).getName(), "a name with a comma and a line break survives");
+		assertEquals(values, list.get(0).getValues());
+	}
+
+	@Test
+	void changingKeepsTheIdAndTheKind() {
+		SetupStore store = new SetupStore(folder);
+		Setup a = store.create("A", "first", Map.of("k", "1"));
+		Setup b = store.create("B", "second", Map.of());
+		Setup changed = store.update(a.getId(), "renamed", Map.of("k", "2"));
+		assertEquals(a.getId(), changed.getId());
+		assertEquals("A", changed.getKind());
+		Setup read = store.get(a.getId());
+		assertEquals("renamed", read.getName());
+		assertEquals("2", read.getValues().get("k"));
+		assertNotNull(store.get(b.getId()));
+		assertEquals(List.of(a.getId(), b.getId()), List.of(store.list().get(0).getId(), store.list().get(1).getId()));
+		assertNull(store.update("none", "x", Map.of()));
+	}
+}
