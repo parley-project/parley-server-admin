@@ -15,7 +15,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import us.bringardner.parley.core.setting.SettingProblem;
 import us.bringardner.parley.net.server.ParleyServer;
 import us.bringardner.parley.server.admin.Group;
-import us.bringardner.parley.server.admin.Ports;
 import us.bringardner.parley.server.admin.ServerDescription;
 import us.bringardner.parley.server.admin.ServerEntry;
 import us.bringardner.parley.server.admin.ServerList;
@@ -35,10 +34,6 @@ import us.bringardner.parley.server.admin.SetupStore;
  * <li>{@code GET setups/<uuid>}: {@code {"id","kind","name","group":{"id","name"}|null,"values":{...},
  * "inherited":{full name: the group's value},"server":{...as servers/<id>}}}</li>
  * <li>{@code PUT setups/<uuid>}, body {@code {"name","group","settings"}}: changes them; 200, or 422</li>
- * <li>{@code GET setups/<uuid>} also gives {@code "ports"}: the added ports, each {@code {"name","port","address","secure",
- * "maxConnections","required","retryInterval"}} with the fields it has (they are the server's {@code listeners} setting)</li>
- * <li>{@code PUT setups/<uuid>/ports}, body {@code {"ports":[...]}}: replaces the added ports, the server checking them;
- * 200 with {@code {"ports"}}, or 422. Saving the settings leaves the ports as they are.</li>
  * <li>{@code GET groups}: {@code {"groups":[{"id","name","members"}]}}</li>
  * <li>{@code POST groups}, body {@code {"name","settings"}}: 201 with {@code {"id"}}, or 422</li>
  * <li>{@code GET groups/<uuid>}: {@code {"id","name","values":{bare key:value},"members":[{"id","name","kind"}],
@@ -159,46 +154,8 @@ public class ApiServlet extends HttpServlet {
 				send(res, 422, Map.of("problems", problems));
 				return;
 			}
-			Map<String, String> keep = kept(e, values, groupValues(groupId));
-			// the ports are changed on their own (PUT setups/<uuid>/ports): saving the settings leaves them as they are
-			String ports = current.getValues().get(listenersKey(e));
-			if (ports != null) {
-				keep.put(listenersKey(e), ports);
-			}
-			store().update(current.getId(), name.trim(), groupId, keep);
+			store().update(current.getId(), name.trim(), groupId, kept(e, values, groupValues(groupId)));
 			send(res, 200, Map.of("id", current.getId()));
-		} else if (p.length == 3 && p[0].equals("setups") && p[2].equals("ports")) {
-			Setup current = store().get(p[1]);
-			ServerEntry e = current == null ? null : list().find(current.getKind());
-			if (e == null) {
-				res.sendError(404);
-				return;
-			}
-			Object given = body(req).get("ports");
-			List<Map<String, String>> ports = new ArrayList<>();
-			if (given instanceof List) {
-				for (Object o : (List<?>) given) {
-					Map<String, String> port = new LinkedHashMap<>();
-					if (o instanceof Map) {
-						((Map<?, ?>) o).forEach((k, v) -> port.put(String.valueOf(k), v == null ? "" : String.valueOf(v).trim()));
-					}
-					ports.add(port);
-				}
-			}
-			List<Map<String, String>> problems = portProblems(e, ports);
-			if (!problems.isEmpty()) {
-				send(res, 422, Map.of("problems", problems));
-				return;
-			}
-			Map<String, String> values = new LinkedHashMap<>(current.getValues());
-			String text = Ports.format(ports);
-			if (text.isEmpty()) {
-				values.remove(listenersKey(e));
-			} else {
-				values.put(listenersKey(e), text);
-			}
-			store().update(current.getId(), current.getName(), current.getGroup(), values);
-			send(res, 200, Map.of("ports", Ports.parse(text)));
 		} else if (p.length == 2 && p[0].equals("groups")) {
 			Group current = store().getGroup(p[1]);
 			if (current == null) {
@@ -251,7 +208,6 @@ public class ApiServlet extends HttpServlet {
 			ServerDescription.layered(e.newServer(), g.getValues(), Map.of()).forEach(inherited::put);
 		}
 		m.put("inherited", inherited);
-		m.put("ports", e == null ? List.of() : Ports.parse(s.getValues().get(listenersKey(e))));
 		send(res, 200, m);
 	}
 
@@ -389,37 +345,6 @@ public class ApiServlet extends HttpServlet {
 		for (String key : shared.keySet()) {
 			if (!offered.contains(key)) {
 				ret.add(Map.of("key", key, "message", "is not a setting of any server in this group"));
-			}
-		}
-		return ret;
-	}
-
-	/** the name the server reads its ports under, e.g. parley.irc.listeners */
-	private String listenersKey(ServerEntry e) {
-		return e.newServer().propertyName(ParleyServer.PROPERTY_LISTENERS);
-	}
-
-	/** what the server says is wrong with these ports; each has to give at least a name and a port */
-	private List<Map<String, String>> portProblems(ServerEntry e, List<Map<String, String>> ports) {
-		List<Map<String, String>> ret = new ArrayList<>();
-		for (Map<String, String> port : ports) {
-			for (String field : port.keySet()) {
-				if (!Ports.FIELDS.contains(field)) {
-					ret.add(Map.of("key", "ports", "message", "'" + field + "' is not one of " + String.join(", ", Ports.FIELDS)));
-					return ret;
-				}
-			}
-			if (Ports.format(List.of(port)).isEmpty()) {
-				ret.add(Map.of("key", "ports", "message", "a port needs at least a name and a port number"));
-				return ret;
-			}
-		}
-		String text = Ports.format(ports);
-		if (!text.isEmpty()) {
-			ParleyServer server = e.newServer();
-			String key = server.propertyName(ParleyServer.PROPERTY_LISTENERS);
-			for (SettingProblem p : server.validateSettings(Map.of(key, text))) {
-				ret.add(Map.of("key", "ports", "message", p.getMessage()));
 			}
 		}
 		return ret;

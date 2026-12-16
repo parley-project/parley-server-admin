@@ -29,4 +29,4 @@ From Eclipse, run `DevServer` (in the tests) as a Java Application with the proj
 
 ## Ports
 
-A server's own port is one of its settings. More ports are added on the installed server's page (Add port): a name, a port, and optionally an address, TLS, the most connections at once, whether the server can run without the port, and how soon to try again. Each is saved at once as part of the server's `listeners` setting in the set-up's properties file, in the form the server reads (`name=tls,port=8883,secure=true;name=lan,port=2121`). They are opened when the server is next started.
+A server's own port is one of its settings. More ports are the server's `listeners` setting, shown as a table (Ports) with Add, Edit and Remove: a name, a port, and optionally an address, TLS, the most connections at once, whether the server can run without the port, and how soon to try again. They are saved with the other settings, in the form the server reads (`name=tls,port=8883,secure=true;name=lan,port=2121`), and opened when the server is next started.

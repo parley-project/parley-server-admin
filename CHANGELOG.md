@@ -8,7 +8,7 @@
 
 ### Added (2026-12-16: ports)
 
-- An installed server's page has a Ports section: each added port is listed (name, port, address, TLS, limit, required, retry) with Edit and Remove, and Add port opens a form with the fields of `addListener`. A port is saved at once (`PUT api/setups/<uuid>/ports`), not with Save, and the server checks it. The ports are kept the way the server reads them, in its `listeners` setting in the set-up's properties file, in the named form (`name=tls,port=8883,secure=true;...`); the older four-field form is read and shown. Saving the settings leaves the ports as they are. Needs parley-net `ParleyServer.removeListener` and the named `listeners` setting (parley-net `hub2`).
+- The ports of a server are its `listeners` setting, which the server describes as a list of records (name, port, address, TLS, most connections, required, try again after), so they show as a table with Add, Edit and Remove on the settings form and are saved with Save, with every other list of records (see records). They are kept the way the server reads them, in the set-up's properties file (`name=tls,port=8883,secure=true;name=lan,port=2121`); the older four-field form is read too. Needs parley-net `ParleyServer` (branch `hub2`) describing `listeners` and `removeListener`.
 
 ### Added (2026-12-16: groups)
 

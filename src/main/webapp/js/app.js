@@ -640,7 +640,6 @@
 		show('setup');
 		current = null;
 		$('setupForm').textContent = '';
-		$('ports').hidden = true;
 		loadGroups().then(function () { return api('GET', 'setups/' + encodeURIComponent(id)); }).then(function (r) {
 			if (r.status !== 200) { throw new Error('The server answered ' + r.status); }
 			var s = r.data;
@@ -666,7 +665,6 @@
 				return;
 			}
 			$('save').disabled = false;
-			showPorts(id, s.ports || []);
 			var pick = groupSelect(s.group ? s.group.id : '');
 			box.appendChild(pick.element);
 			var form = settingsForm(s.server.settings, s.values, {
@@ -674,138 +672,6 @@
 			box.appendChild(form.element);
 			current = { id: id, name: name, nameBad: nameBad, form: form, pick: pick };
 		}).catch(function (e) { problem('That server could not be read: ' + e.message); });
-	}
-
-	// ---------------------------------------------------------------- the ports of one installed server
-
-	var PORT_FIELDS = [
-		{ key: 'name', label: 'Name', help: 'Letters, digits, - and _. “main” is the server’s own port.' },
-		{ key: 'port', label: 'Port', help: '0 to 65535; 0 is any free port.' },
-		{ key: 'address', label: 'Address', help: 'The address to listen on. Empty is all of them.' },
-		{ key: 'secure', label: 'Connections are TLS from the first byte', choices: [['', 'No'], ['true', 'Yes']] },
-		{ key: 'maxConnections', label: 'Most connections at once', help: 'Empty is no limit.' },
-		{ key: 'required', label: 'If it can’t be opened', choices: [['', 'The server doesn’t start'], ['false', 'The server runs without it']] },
-		{ key: 'retryInterval', label: 'Try again after', help: 'Only for a port the server can run without, e.g. 30s or 5m. Empty is the server’s own.' }
-	];
-	var portState = null;   // { id, list }
-
-	function showPorts(id, list) {
-		portState = { id: id, list: list };
-		$('ports').hidden = false;
-		$('portProblem').hidden = true;
-		$('portEdit').hidden = true;
-		$('portEdit').textContent = '';
-		$('addPort').disabled = false;
-		renderPorts();
-	}
-
-	function renderPorts() {
-		var box = $('portList');
-		box.textContent = '';
-		var list = portState.list;
-		if (!list.length) {
-			box.appendChild(make('p', 'No ports added.', 'note'));
-			return;
-		}
-		var table = make('table', null, 'list');
-		var head = make('tr');
-		['Name', 'Port', 'Address', 'TLS', 'Limit', 'Required', 'Try again', ''].forEach(function (h) { head.appendChild(make('th', h)); });
-		table.appendChild(head);
-		list.forEach(function (p, i) {
-			var row = make('tr');
-			[p.name, p.port, p.address || 'all', p.secure === 'true' ? 'yes' : 'no', p.maxConnections || 'none',
-				p.required === 'false' ? 'no' : 'yes', p.retryInterval || 'default'].forEach(function (v) { row.appendChild(make('td', v)); });
-			var actions = make('td');
-			var edit = make('button', 'Edit');
-			edit.type = 'button';
-			edit.addEventListener('click', function () { editPort(i); });
-			var remove = make('button', 'Remove');
-			remove.type = 'button';
-			remove.setAttribute('aria-label', 'Remove port ' + p.name);
-			remove.addEventListener('click', function () {
-				if (window.confirm('Remove the port ' + p.name + '?')) {
-					savePorts(list.filter(function (x, j) { return j !== i; }), 'Removed port ' + p.name + '.');
-				}
-			});
-			actions.appendChild(edit);
-			actions.appendChild(document.createTextNode(' '));
-			actions.appendChild(remove);
-			row.appendChild(actions);
-			table.appendChild(row);
-		});
-		box.appendChild(table);
-	}
-
-	/** the form that adds a port (index -1) or changes the one at an index */
-	function editPort(index) {
-		var edit = $('portEdit');
-		edit.textContent = '';
-		edit.hidden = false;
-		$('addPort').disabled = true;
-		$('portProblem').hidden = true;
-		var existing = index >= 0 ? portState.list[index] : {};
-		edit.appendChild(make('h3', index >= 0 ? 'Change port ' + existing.name : 'Add a port'));
-		var inputs = {};
-		PORT_FIELDS.forEach(function (f) {
-			var wrap = make('div', null, 'setting');
-			var label = make('label', f.label);
-			var input;
-			if (f.choices) {
-				input = make('select');
-				f.choices.forEach(function (c) { input.appendChild(new Option(c[1], c[0])); });
-			} else {
-				input = make('input');
-				input.type = 'text';
-				input.autocomplete = 'off';
-			}
-			input.id = 'port_' + f.key;
-			label.setAttribute('for', input.id);
-			input.value = existing[f.key] || '';
-			inputs[f.key] = input;
-			wrap.appendChild(label);
-			wrap.appendChild(input);
-			if (f.help) { wrap.appendChild(make('p', f.help, 'help')); }
-			edit.appendChild(wrap);
-		});
-		var actions = make('p', null, 'actions');
-		var ok = make('button', index >= 0 ? 'Save port' : 'Add port');
-		ok.type = 'button';
-		var cancel = make('button', 'Cancel');
-		cancel.type = 'button';
-		actions.appendChild(ok);
-		actions.appendChild(cancel);
-		edit.appendChild(actions);
-		function close() { edit.hidden = true; edit.textContent = ''; $('addPort').disabled = false; }
-		cancel.addEventListener('click', close);
-		ok.addEventListener('click', function () {
-			var port = {};
-			PORT_FIELDS.forEach(function (f) {
-				var v = inputs[f.key].value.trim();
-				if (v) { port[f.key] = v; }
-			});
-			var list = portState.list.slice();
-			if (index >= 0) { list[index] = port; } else { list.push(port); }
-			savePorts(list, index >= 0 ? 'Saved port ' + (port.name || '') + '.' : 'Added port ' + (port.name || '') + '.', close);
-		});
-		inputs.name.focus();
-	}
-
-	function savePorts(list, message, done) {
-		var id = portState.id;
-		$('portProblem').hidden = true;
-		api('PUT', 'setups/' + encodeURIComponent(id) + '/ports', { ports: list }).then(function (r) {
-			if (r.status === 200) {
-				portState.list = r.data.ports;
-				renderPorts();
-				if (done) { done(); }
-				flash(message);
-			} else if (r.status === 422) {
-				$('portProblem').textContent = describeProblems(r.data.problems);
-				$('portProblem').hidden = false;
-			} else {
-				throw new Error('The server answered ' + r.status);
-			}
-		}).catch(function (e) { problem('The ports could not be saved: ' + e.message); });
 	}
 
 	function save() {
@@ -941,7 +807,6 @@
 	$('next').addEventListener('click', next);
 	$('back').addEventListener('click', back);
 	$('save').addEventListener('click', save);
-	$('addPort').addEventListener('click', function () { if (portState) { editPort(-1); } });
 	$('saveGroup').addEventListener('click', saveGroup);
 	$('addGroup').addEventListener('click', addGroup);
 	$('newGroup').addEventListener('keydown', function (e) { if (e.key === 'Enter') { addGroup(); } });
