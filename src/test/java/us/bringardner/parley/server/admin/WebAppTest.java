@@ -116,9 +116,18 @@ class WebAppTest {
 	@BeforeEach
 	void theListTheListenerMade() throws IOException {
 		newManager();
-		// each test starts with nothing installed
+		// each test starts with nothing installed, and with the values a deployer gives
 		server.getContext().getServletContext().setAttribute(SetupStore.ATTRIBUTE,
 				new SetupStore(base.getChild("installed-" + System.nanoTime())));
+		server.getContext().getServletContext().setAttribute(DeploySettings.ATTRIBUTE, deployed());
+	}
+
+	private static final String REGISTRY_FILE = "/etc/parley/users.txt";
+
+	/** what a deployer would give: a data store and a user registry */
+	private static DeploySettings deployed() throws IOException {
+		return new DeploySettings(base.getChild("deployed-store").getAbsolutePath(), Map.of(DeploySettings.REGISTRY,
+				"us.bringardner.parley.net.server.FileUserRegistry", DeploySettings.REGISTRY + ".file", REGISTRY_FILE));
 	}
 
 	private Response send(String method, String path, String json) throws Exception {
@@ -243,9 +252,12 @@ class WebAppTest {
 		assertEquals(200, page.statusCode());
 		assertTrue(page.body().contains("parley-look/look.css"));
 		assertTrue(page.body().contains("parley-look/look.js"));
-		assertEquals(2, page.body().split("<select", -1).length - 1, "two drop downs: the server to install, and the kind of user registry");
+		assertEquals(1, page.body().split("<select", -1).length - 1, "one drop down: the server to install");
 		assertTrue(page.body().contains("id=\"server\""));
-		assertTrue(page.body().contains("id=\"registryType\""));
+		// the users, the user registry and the data store are not this page's to change
+		assertFalse(page.body().contains("registryType"));
+		assertFalse(page.body().contains("usersPage"));
+		assertFalse(page.body().contains("dataStorePage"));
 	}
 
 	@Test
@@ -660,104 +672,99 @@ class WebAppTest {
 		}
 	}
 
-	// ------------------------------------------------------------------ first administrator, data store and users
+	// ------------------------------------------------------------------ what a deployer gives, and who signs in
 
-	private static String settingsFileName() {
-		return "settings-" + System.nanoTime() + ".properties";
-	}
-
-	/** an admin with nothing chosen yet, its settings file in a folder of its own */
-	private AdminSettings noDataStore() throws IOException {
-		return noDataStore(base.getChild("admin-" + System.nanoTime()));
-	}
-
-	private AdminSettings noDataStore(FileSource folder) throws IOException {
-		AdminSettings s = new AdminSettings(folder.getChild(settingsFileName()));
-		s.setPermittedRoots(java.util.List.of(base.getAbsolutePath()));
-		server.getContext().getServletContext().setAttribute(AdminSettings.ATTRIBUTE, s);
-		server.getContext().getServletContext().removeAttribute(SetupStore.ATTRIBUTE);
-		return s;
+	private static void deployedAs(DeploySettings settings) {
+		server.getContext().getServletContext().setAttribute(DeploySettings.ATTRIBUTE, settings);
 	}
 
 	@Test
-	void aProcessWithNoAdministratorOffersToMakeTheFirstOne() throws Exception {
-		access.signedIn = false;
-		access.noAdministrator = true;
+	void aMissingDeployedValueRefusesEverythingAndSaysWhich() throws Exception {
+		deployedAs(new DeploySettings("", Map.of()));
 		JsonNode status = JSON.readTree(get("/api/manager").body());
 		assertFalse(status.get("signedIn").asBoolean());
-		assertTrue(status.get("firstAdministrator").asBoolean());
+		assertTrue(status.get("notSetUp").asBoolean());
+		assertEquals(2, status.get("missing").size());
+		assertTrue(status.get("message").asText().contains(DeploySettings.DATA_STORE), status.toString());
+		assertTrue(status.get("message").asText().contains(DeploySettings.REGISTRY), status.toString());
+		// nothing else is done, whoever asks
+		for (String path : new String[] { "/api/servers", "/api/setups", "/api/groups" }) {
+			Response r = get(path);
+			assertEquals(409, r.statusCode(), path);
+			assertTrue(JSON.readTree(r.body()).get("notSetUp").asBoolean());
+		}
+		assertEquals(409, send("POST", "/api/manager/signin", "{\"user\":\"admin\",\"password\":\"secret\"}").statusCode());
+		assertEquals(409, send("POST", "/api/groups", "{\"name\":\"G\"}").statusCode());
+		assertEquals(409, send("POST", "/api/manager/start", "{}").statusCode());
 
-		assertEquals(401, send("POST", "/api/manager/first-administrator", "{\"user\":\"\",\"password\":\"\"}").statusCode(), "a name and password are needed");
-		assertEquals(200, send("POST", "/api/manager/first-administrator", "{\"user\":\"alice\",\"password\":\"pw\"}").statusCode());
+		// the data store alone is not enough, nor the registry alone
+		deployedAs(new DeploySettings(base.getAbsolutePath(), Map.of()));
 		status = JSON.readTree(get("/api/manager").body());
-		assertTrue(status.get("signedIn").asBoolean());
-		// it works once
-		access.signedIn = false;
-		assertFalse(JSON.readTree(get("/api/manager").body()).get("firstAdministrator").asBoolean());
-		assertEquals(401, send("POST", "/api/manager/first-administrator", "{\"user\":\"mallory\",\"password\":\"pw\"}").statusCode());
+		assertEquals(1, status.get("missing").size());
+		assertTrue(status.get("message").asText().contains(DeploySettings.REGISTRY), status.toString());
+		deployedAs(new DeploySettings("", Map.of(DeploySettings.REGISTRY, "x")));
+		status = JSON.readTree(get("/api/manager").body());
+		assertEquals(1, status.get("missing").size());
+		assertTrue(status.get("message").asText().contains(DeploySettings.DATA_STORE), status.toString());
+
+		deployedAs(deployed());
+		assertEquals(200, get("/api/setups").statusCode());
 	}
 
 	@Test
-	void withNoDataStoreChosenWhatIsInstalledAsksForOneUntilItIsGiven() throws Exception {
-		AdminSettings settings = noDataStore();
-		Response r = get("/api/setups");
-		assertEquals(409, r.statusCode());
-		assertFalse(JSON.readTree(r.body()).get("dataStore").asBoolean());
-		assertEquals(409, send("POST", "/api/groups", "{\"name\":\"G\"}").statusCode());
+	void onlyAnAdministratorOfThePrimaryDomainSignsIn() throws Exception {
+		access.signedIn = false;
+		access.primaryDomainAdministrator = false;
+		try {
+			Response r = send("POST", "/api/manager/signin", "{\"user\":\"admin\",\"password\":\"secret\"}");
+			assertEquals(403, r.statusCode());
+			assertEquals("Only administrators of the primary domain can sign in here", JSON.readTree(r.body()).get("message").asText());
+			assertFalse(JSON.readTree(get("/api/manager").body()).get("signedIn").asBoolean(), "the sign in was taken back");
+			assertEquals(401, get("/api/servers").statusCode());
+			// a wrong password says what it always said
+			assertEquals(401, send("POST", "/api/manager/signin", "{\"user\":\"admin\",\"password\":\"wrong\"}").statusCode());
+			access.primaryDomainAdministrator = true;
+			assertEquals(200, send("POST", "/api/manager/signin", "{\"user\":\"admin\",\"password\":\"secret\"}").statusCode());
+			assertEquals(200, get("/api/servers").statusCode());
+		} finally {
+			access.primaryDomainAdministrator = true;
+			access.signedIn = true;
+		}
+	}
 
+	@Test
+	void whatTheProcessRunsWithIsComparedWithWhatWasDeployedAfterSignIn() throws Exception {
+		DeploySettings mine = deployed();
+		access.dataStore = mine.getDataStore();
+		access.registryValues = Map.of(DeploySettings.REGISTRY, mine.getRegistry().get(DeploySettings.REGISTRY),
+				DeploySettings.REGISTRY + ".file", REGISTRY_FILE);
 		JsonNode status = JSON.readTree(get("/api/manager").body());
 		assertTrue(status.get("signedIn").asBoolean());
-		assertFalse(status.get("dataStoreChosen").asBoolean());
-		assertTrue(status.get("suggestedDataStore").asText().endsWith("data"), status.toString());
+		assertEquals(0, status.get("differences").size(), status.toString());
+		assertEquals(mine.getDataStore(), status.get("dataStore").asText());
 
-		assertEquals(422, send("POST", "/api/manager/data-store", "{\"url\":\"\"}").statusCode());
-		String where = base.getChild("chosen-" + System.nanoTime()).getAbsolutePath().replace("\\", "/");
-		assertEquals(200, send("POST", "/api/manager/data-store", "{\"url\":\"" + where + "\"}").statusCode());
-		assertTrue(settings.isConfigured());
-		assertTrue(JSON.readTree(get("/api/manager").body()).get("dataStoreChosen").asBoolean());
+		// the same place written with a trailing slash is not a difference
+		access.dataStore = mine.getDataStore() + "/";
+		assertEquals(0, JSON.readTree(get("/api/manager").body()).get("differences").size());
 
-		assertEquals(200, get("/api/setups").statusCode());
-		assertEquals(201, send("POST", "/api/groups", "{\"name\":\"G\"}").statusCode());
-		assertTrue(base.getChild(new java.io.File(where).getName()).getChild(SetupStore.GROUPS).exists(), "what is installed is kept in the data store");
+		access.dataStore = "/somewhere/else";
+		status = JSON.readTree(get("/api/manager").body());
+		assertEquals(1, status.get("differences").size());
+		assertTrue(status.get("differences").get(0).asText().contains("/somewhere/else"), status.toString());
+		assertTrue(status.get("differences").get(0).asText().contains(mine.getDataStore()), status.toString());
 
-		// changing it copies what is installed to the new place and leaves the old one alone
-		assertEquals(200, send("POST", "/api/manager/data-store", "{\"url\":\"" + where + "-other\"}").statusCode());
-		assertTrue(settings.getDataStore().endsWith("-other"));
-		assertTrue(base.getChild(new java.io.File(where).getName() + "-other").getChild(SetupStore.GROUPS).exists(), "copied");
-		assertTrue(base.getChild(new java.io.File(where).getName()).getChild(SetupStore.GROUPS).exists(), "the old one is as it was");
-		assertEquals(200, get("/api/setups").statusCode());
-		// only an administrator of the primary domain may; and a place outside the allowed folders is refused
-		access.primaryDomainAdministrator = false;
-		assertEquals(403, send("POST", "/api/manager/data-store", "{\"url\":\"" + where + "-third\"}").statusCode());
-		access.primaryDomainAdministrator = true;
-		Response outside = send("POST", "/api/manager/data-store", "{\"url\":\"/etc/parley-not-allowed\"}");
-		assertEquals(422, outside.statusCode());
-		assertTrue(outside.body().contains("not allowed"), outside.body());
-	}
-
-	@Test
-	void theProcessIsToldToReadTheDataStoreAgainAndAUsersRegistryInItSignsThePersonOut() throws Exception {
-		noDataStore();
-		String where = base.getChild("moved-" + System.nanoTime()).getAbsolutePath().replace("\\", "/");
-		// a process that is told only as it starts: nothing moves, the person stays signed in
-		Response r = send("POST", "/api/manager/data-store", "{\"url\":\"" + where + "\"}");
-		assertEquals(200, r.statusCode());
-		assertEquals(1, access.reloads);
-		JsonNode out = JSON.readTree(r.body());
-		assertFalse(out.get("processMoved").asBoolean());
-		assertFalse(out.has("signedOut"));
-		assertTrue(JSON.readTree(get("/api/manager").body()).get("signedIn").asBoolean());
-
-		// a process that moves, and finds a different registry in the data store: the person signs in again
-		noDataStore();
-		access.reloadMoves = true;
-		access.registryTypeOnReload = "us.bringardner.parley.net.server.FileUserRegistry";
-		r = send("POST", "/api/manager/data-store", "{\"url\":\"" + where + "-two\"}");
-		assertEquals(200, r.statusCode());
-		out = JSON.readTree(r.body());
-		assertTrue(out.get("processMoved").asBoolean());
-		assertTrue(out.get("signedOut").asBoolean());
-		assertFalse(JSON.readTree(get("/api/manager").body()).get("signedIn").asBoolean());
+		access.dataStore = mine.getDataStore();
+		access.registryValues = Map.of(DeploySettings.REGISTRY, mine.getRegistry().get(DeploySettings.REGISTRY),
+				DeploySettings.REGISTRY + ".file", "/other/users.txt");
+		status = JSON.readTree(get("/api/manager").body());
+		assertEquals(1, status.get("differences").size());
+		assertTrue(status.get("differences").get(0).asText().startsWith(DeploySettings.REGISTRY + ".file"), status.toString());
+		// a value only this side has (a password, which the process never reports) is not a difference
+		deployedAs(new DeploySettings(mine.getDataStore(), Map.of(DeploySettings.REGISTRY, mine.getRegistry().get(DeploySettings.REGISTRY),
+				DeploySettings.REGISTRY + ".file", "/other/users.txt", DeploySettings.REGISTRY + ".password", "x")));
+		assertEquals(0, JSON.readTree(get("/api/manager").body()).get("differences").size());
+		access.dataStore = "";
+		access.registryValues = Map.of();
 	}
 
 	@Test
@@ -770,19 +777,18 @@ class WebAppTest {
 		try {
 			context.setAttribute(ManagerAccess.ATTRIBUTE, new JmxManagerAccess(dead));
 			// a system service starts it on this machine: the page says so, offers no Start, and refuses to start one
-			context.setAttribute(ManagerLauncher.ATTRIBUTE, new ManagerLauncher(dead, "x", true, List.of()));
+			context.setAttribute(ManagerLauncher.ATTRIBUTE, new ManagerLauncher(dead, deployed(), true, List.of()));
 			JsonNode status = JSON.readTree(get("/api/manager").body());
 			assertFalse(status.get("signedIn").asBoolean());
 			assertFalse(status.get("reachable").asBoolean());
 			assertFalse(status.get("canStart").asBoolean());
-			assertFalse(status.get("firstAdministrator").asBoolean());
 			assertTrue(status.get("message").asText().contains("not running"), status.toString());
 			Response start = send("POST", "/api/manager/start", "{}");
 			assertEquals(409, start.statusCode());
 			assertTrue(start.body().contains("system service"), start.body());
 
 			// nothing is meant to start it and nothing can be run from: it is not there, and the page offers to start it
-			context.setAttribute(ManagerLauncher.ATTRIBUTE, new ManagerLauncher(dead, "x", false, List.of()));
+			context.setAttribute(ManagerLauncher.ATTRIBUTE, new ManagerLauncher(dead, deployed(), false, List.of()));
 			Response again = send("POST", "/api/manager/start", "{}");
 			assertEquals(503, again.statusCode(), "there is nothing to run it from");
 		} finally {
@@ -791,110 +797,28 @@ class WebAppTest {
 	}
 
 	@Test
-	void whoStartedTheProcessAndWhereItKeepsItsFilesAreSaidToAPersonSignedIn() throws Exception {
+	void whoStartedTheProcessAndWhoIsSignedInAreSaidToAPersonSignedIn() throws Exception {
 		JsonNode status = JSON.readTree(get("/api/manager").body());
 		assertTrue(status.get("signedIn").asBoolean());
 		assertEquals("system", status.get("startedBy").asText());
-		assertTrue(status.has("managerFolder"));
-	}
-
-	@Test
-	void aDataStoreChosenBeforeIsOpenedWhenItIsFirstUsed() throws Exception {
-		AdminSettings settings = noDataStore();
-		String where = base.getChild("kept-" + System.nanoTime()).getAbsolutePath().replace("\\", "/");
-		settings.configure(where, null);
-		// the application started with the file already there: nothing was opened yet
-		assertEquals(200, get("/api/setups").statusCode());
-		assertTrue(JSON.readTree(get("/api/manager").body()).get("dataStoreChosen").asBoolean());
-	}
-
-	@Test
-	void onlySomeoneSignedInChoosesTheDataStore() throws Exception {
-		noDataStore();
-		access.signedIn = false;
-		assertEquals(401, send("POST", "/api/manager/data-store", "{\"url\":\"" + base.getAbsolutePath().replace("\\", "/") + "/x\"}").statusCode());
-	}
-
-	@Test
-	void theProcessUsersAreSeenAddedChangedAndRemoved() throws Exception {
-		FileSource dir = base.getChild("users-" + System.nanoTime());
-		dir.mkdirs();
-		FileSource file = dir.getChild("users.txt");
-		try (java.io.OutputStream out = file.getOutputStream()) {
-			out.write("admin , secret-pw , admin\n".getBytes(StandardCharsets.UTF_8));
-		}
-		us.bringardner.parley.net.server.FileUserRegistry registry = new us.bringardner.parley.net.server.FileUserRegistry();
-		registry.initialize(file);
-		try {
-			manager.setUserRegistry(registry);
-			assertTrue(JSON.readTree(get("/api/manager").body()).get("usersChangeable").asBoolean());
-			JsonNode users = JSON.readTree(get("/api/users").body()).get("users");
-			assertEquals(1, users.size());
-			assertEquals("admin", users.get(0).get("name").asText());
-			assertTrue(users.get(0).get("administrator").asBoolean());
-
-			assertEquals(201, send("POST", "/api/users", "{\"name\":\"bob\",\"password\":\"bobs-pw\",\"administrator\":false}").statusCode());
-			assertEquals(422, send("POST", "/api/users", "{\"name\":\"bob\",\"password\":\"again\"}").statusCode(), "a name is taken");
-			assertEquals(422, send("POST", "/api/users", "{\"name\":\"carol\",\"password\":\"\"}").statusCode(), "a password is needed");
-			users = JSON.readTree(get("/api/users").body()).get("users");
-			assertEquals(2, users.size());
-			assertFalse(users.get(1).get("administrator").asBoolean());
-
-			assertEquals(200, send("PUT", "/api/users/bob", "{\"password\":\"new-pw\"}").statusCode());
-			assertEquals(422, send("PUT", "/api/users/nobody", "{\"password\":\"x\"}").statusCode());
-			assertEquals(204, send("DELETE", "/api/users/bob", "").statusCode());
-			Response last = send("DELETE", "/api/users/admin", "");
-			assertEquals(422, last.statusCode(), "the last administrator stays");
-			assertTrue(JSON.readTree(last.body()).get("message").asText().contains("last administrator"));
-			assertFalse(Files.readString(java.nio.file.Path.of(file.getAbsolutePath())).contains("new-pw"), "no password is kept as typed");
-		} finally {
-			manager.setUserRegistry(null);
-			registry.close();
-		}
-	}
-
-	@Test
-	void aProcessWhoseUsersCantBeChangedSaysSo() throws Exception {
-		assertFalse(JSON.readTree(get("/api/manager").body()).get("usersChangeable").asBoolean());
-		assertEquals(409, get("/api/users").statusCode());
-		assertEquals(409, send("POST", "/api/users", "{\"name\":\"bob\",\"password\":\"x\"}").statusCode());
-	}
-
-	@Test
-	void theKindsOfUserRegistryAreListedDescribedAndChecked() throws Exception {
-		JsonNode types = JSON.readTree(get("/api/registries").body()).get("types");
-		String file = "us.bringardner.parley.net.server.FileUserRegistry";
-		boolean found = false;
-		for (JsonNode t : types) {
-			found |= t.get("id").asText().equals(file);
-		}
-		assertTrue(found, types.toString());
-		JsonNode settings = JSON.readTree(get("/api/registries/" + file).body()).get("settings");
-		assertEquals("parley.iam.registry.file", settings.get(0).get("key").asText());
-		assertTrue(settings.get(0).get("required").asBoolean());
-		assertEquals(404, get("/api/registries/no.such.Registry").statusCode());
-		String where = base.getChild("users-" + System.nanoTime()).getAbsolutePath().replace("\\", "/");
-		Response exists = send("POST", "/api/registries/" + file + "/exists", "{\"settings\":{\"parley.iam.registry.file\":\"" + where + "\"}}");
-		assertEquals(200, exists.statusCode());
-		assertFalse(JSON.readTree(exists.body()).get("exists").asBoolean());
-		// only an administrator of the primary domain makes one
-		access.primaryDomainAdministrator = false;
-		assertEquals(403, send("POST", "/api/registries/" + file + "/create",
-				"{\"settings\":{\"parley.iam.registry.file\":\"" + where + "\"},\"admin\":\"x@y.org\",\"password\":\"pw\"}").statusCode());
-		access.primaryDomainAdministrator = true;
-	}
-
-	@Test
-	void whoIsSignedInAndWhetherARegistryWasChosenIsSaid() throws Exception {
-		JsonNode status = JSON.readTree(get("/api/manager").body());
-		assertTrue(status.get("registryChosen").asBoolean());
 		assertEquals("alice@example.com", status.get("signedInAs").asText());
-		assertTrue(status.get("primaryDomainAdministrator").asBoolean());
-		access.registryChosen = false;
-		try {
-			assertFalse(JSON.readTree(get("/api/manager").body()).get("registryChosen").asBoolean());
-		} finally {
-			access.registryChosen = true;
-		}
+	}
+
+	@Test
+	void theDataStoreTheDeployerGaveIsOpenedWhenItIsFirstUsed() throws Exception {
+		String where = base.getChild("kept-" + System.nanoTime()).getAbsolutePath().replace("\\", "/");
+		deployedAs(new DeploySettings(where, Map.of(DeploySettings.REGISTRY, "x")));
+		server.getContext().getServletContext().removeAttribute(SetupStore.ATTRIBUTE);
+		assertEquals(200, get("/api/setups").statusCode());
+		assertEquals(201, send("POST", "/api/groups", "{\"name\":\"G\"}").statusCode());
+		assertTrue(base.getChild(new java.io.File(where).getName()).getChild(SetupStore.GROUPS).exists(), "what is installed is kept in the data store");
+	}
+
+	@Test
+	void thereIsNoWayToChangeUsersTheRegistryOrTheDataStoreFromThePage() throws Exception {
+		assertEquals(404, get("/api/users").statusCode());
+		assertEquals(404, get("/api/registries").statusCode());
+		assertEquals(404, send("POST", "/api/manager/data-store", "{}").statusCode());
+		assertEquals(404, send("POST", "/api/manager/first-administrator", "{}").statusCode());
 	}
 }

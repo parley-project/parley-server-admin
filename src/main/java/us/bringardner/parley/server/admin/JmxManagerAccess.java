@@ -73,30 +73,6 @@ public class JmxManagerAccess implements ManagerAccess {
 				"That user and password are not accepted, or the user does not have the admin permission");
 	}
 
-	@Override
-	public boolean needsFirstAdministrator() {
-		Map<String, Object> env = new HashMap<>();
-		env.put(JMXConnector.CREDENTIALS, new String[] { "", "" });
-		JMXConnector connector = null;
-		try {
-			connector = JMXConnectorFactory.connect(ServerManagerMain.url(port), env);
-			return false; // empty credentials are never let in
-		} catch (SecurityException e) {
-			return ServerManagerMain.NO_ADMINISTRATOR.equals(e.getMessage());
-		} catch (Exception e) {
-			return false;
-		} finally {
-			close(connector);
-		}
-	}
-
-	@Override
-	public void firstAdministrator(HttpSession session, String user, String password) throws ManagerException {
-		connect(session, new String[] { user == null ? "" : user, password == null ? "" : password, ServerManagerMain.FIRST_ADMINISTRATOR },
-				null);
-	}
-
-	/** @param refusal what to say when the process says no; null to say what the process said */
 	private void connect(HttpSession session, String[] credentials, String refusal) throws ManagerException {
 		signOut(session);
 		Map<String, Object> env = new HashMap<>();
@@ -110,9 +86,11 @@ public class JmxManagerAccess implements ManagerAccess {
 			session.setAttribute(LINK, new Link(connector, manager));
 		} catch (SecurityException e) {
 			close(connector);
-			throw new ManagerException(401, refusal != null ? refusal
-					: ServerManagerMain.NO_ADMINISTRATOR.equals(e.getMessage()) || e.getMessage() == null
-							? "The administrator could not be made" : e.getMessage());
+			if (e.getMessage() != null && e.getMessage().startsWith(ServerManagerMain.NOT_SET_UP)) {
+				// the process is up but lacks a setting: say which, so whoever deploys it can fix it
+				throw new ManagerException(503, e.getMessage());
+			}
+			throw new ManagerException(401, refusal);
 		} catch (Exception e) {
 			close(connector);
 			throw new ManagerException(503, "The process that runs the servers can't be reached on port " + port + ": " + e.getMessage());

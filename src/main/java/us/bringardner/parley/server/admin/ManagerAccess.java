@@ -24,24 +24,10 @@ public interface ManagerAccess {
 	 * Sign in to the process with a Parley user account that holds the {@code admin} permission. The password
 	 * is used for this one sign in and is not kept.
 	 *
-	 * @throws ManagerException 401 when the account is not accepted, 503 when the process can't be reached
+	 * @throws ManagerException 401 when the account is not accepted, 503 when the process can't be reached or is not set up
+	 *         (the message says which setting it lacks)
 	 */
 	void signIn(HttpSession session, String user, String password) throws ManagerException;
-
-	/**
-	 * @return true when the process has no administrator yet, so the first person to ask makes the first one
-	 *         ({@link #firstAdministrator}); false when it has one, or can't be asked
-	 */
-	boolean needsFirstAdministrator();
-
-	/**
-	 * Make the first administrator of the process, with the name and password given, and sign that user in. It works
-	 * once: the process refuses it when it has an administrator. The password is used for this one call and is not kept.
-	 *
-	 * @throws ManagerException 401 when the process does not take it (it has an administrator, or does not accept the
-	 *         name or password), 503 when the process can't be reached
-	 */
-	void firstAdministrator(HttpSession session, String user, String password) throws ManagerException;
 
 	/** Forget the sign in of a session, and close its connection */
 	void signOut(HttpSession session);

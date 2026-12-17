@@ -13,8 +13,8 @@ The application knows nothing about any server but what the process that runs th
 redeployed. The application asks it, over JMX on the loopback address (port 9020, `parley.admin.managerPort`), which
 types of server it has (`IrcServer`, `FtpServer`, ...), what each one's settings are (label, description, type, default,
 required, advanced, allowed words, range, fields of a record) and whether a set of values can be used. The administrator
-signs in to it from the page with a Parley user account that holds the `admin` permission; the password is used
-for that one sign in and is not kept. The administrator can put installed servers in groups (the mail suite, say); a
+signs in to it from the page with a Parley user account that holds the `admin` permission and belongs to the primary domain;
+the password is used for that one sign in and is not kept. The administrator can put installed servers in groups (the mail suite, say); a
 group has settings its servers share, kept by bare key (`dataStore`) and applied to each member that has that setting,
 under the member's own values. The application keeps the groups and each server's own settings, and sends the process
 what a server now has (its group's values with its own on top) each time they are saved; the process keeps its own record
@@ -27,62 +27,57 @@ address), holding `setups.txt` (one line, `uuid,kind,name,group`, for each) and 
 differ from what the server would have anyway: its default, or its group's value), and `groups.txt` (one line,
 `uuid,name`, for each group, with the shared settings in `<uuid>.properties`).
 
-### What the admin keeps on the disk it runs on
+### What the deployer gives it
 
-At most two files, in one folder:
+The application keeps nothing on the disk it runs on. Whoever deploys it gives it two things, as context parameters in the
+application's context file outside the war (in Tomcat, `conf/Catalina/localhost/parley-server-admin.xml`, which needs no
+restart) or as system properties; the context file wins:
 
-1. **The settings file** names the data store (`dataStore=...`). It is `.parley-server-admin/settings.properties` in the
-   home folder of the user that runs Tomcat, or the file the system property or context parameter `parley.admin.settings`
-   names (in Tomcat's context file for the application, which needs no restart).
-2. **The secret file** (`data-store.secret`, beside it), only when the data store's address needs a secret such as a
-   password. The address names it with Parley's credential reference, `...&password=@file:<path>`, and the file holds the
-   secret and nothing else. Both files are readable by their owner only.
+1. **`parley.admin.dataStore`**: where the data store is, a path or a `filesource:` address.
+2. **`parley.iam.registry`** and the registry's own settings (`parley.iam.registry.file` for a users file, a database's URL
+   and password, ...): the user registry that says who may sign in. It is the only thing that has to be on the local disk,
+   unless it is a database.
+
+```xml
+<Context>
+  <Parameter name="parley.admin.dataStore" value="/var/lib/parley/admin" override="false"/>
+  <Parameter name="parley.iam.registry" value="us.bringardner.parley.net.server.FileUserRegistry" override="false"/>
+  <Parameter name="parley.iam.registry.file" value="/etc/parley/users.txt" override="false"/>
+  <Parameter name="parley.admin.systemManager" value="true" override="false"/>
+</Context>
+```
+
+Without either of the two the application does nothing: every call is refused and the page says which value is missing. Set
+it in the context file and reload the application.
 
 ### The process that runs the servers
 
 The servers run in a separate process (`ServerManagerMain`), so they keep running while the application is reloaded or
 Tomcat is restarted. The application reaches it over JMX on this machine's loopback address, port 9020 (`parley.admin.managerPort`).
 
+- **The process is deployed with the same two values**: `parley.manager.dataStore` and the `parley.iam.registry` settings,
+  in its own settings file (`parley-manager.properties`) or `-D` options. A registry password may be written there; the file
+  should be readable only by the account that runs the process. Nothing is passed from this application to a process that is
+  running: if the two differ, the page shows where, after sign-in, and the process needs a restart.
 - **If one answers, the application uses it.** The page says who started it (the system, or this page).
-- **If none answers, the application starts one** from the jars it carries, with the Java that runs it, and tells it where
-  the settings file is (`-Dparley.admin.settings=...`). That process keeps nothing of its own on a disk: it reads the data
-  store from the settings file. If the start fails, or the process stops later, the page shows a **Start** button. There is
-  no Stop button.
+- **If none answers, the application starts one** from the jars it carries, with the Java that runs it, and gives it its
+  own two values on the command line (other users of the machine can see them in the process list). If the start fails, or the
+  process stops later, the page shows a **Start** button. There is no Stop button.
 - **Where a system service starts it** (as on a server: `systemctl start parley-manager`), set `parley.admin.systemManager=true`
   (a context parameter or system property). The application then never starts one and says to start the service.
 
-### First run
+### The first administrator
 
-Nothing is configured, and no one has to prepare the machine. **Nothing is written to any disk until the data store is set.**
+Nobody is made on the page. Whoever installs the system runs, once, on the machine:
 
-1. The process starts with no administrator and a user registry that lives in memory. The first person to open the page is
-   asked to choose a name and password for the first one. The name is `name@domain`, such as `admin@example.com`; the
-   domain becomes the **primary domain**, and the user gets the `admin` permission. This works once: after that the form
-   is gone. Whoever reaches an unconfigured page first can make this administrator, so limit the page to the machine (or a
-   network you trust) until it is done; the process's own connection is on the loopback address only, but the page
-   connects to it on behalf of every visitor. If the application restarts before step 2 is done, this step starts again.
-2. The page asks where to keep what is installed (the **data store**). A folder on this machine is suggested (the admin's
-   own folder, `data` in the folder of the settings file); a `filesource:` address with a secret works too. A place on this
-   machine's disk must be inside the folders that whoever installed the application allows (`parley.admin.dataRoots`, a
-   context parameter or system property, folders separated as in a class path; by default only the admin's own folder). A
-   link or `..` can't take it out, and the application's own folder is always refused. The page writes the settings file
-   (and the secret file), makes the folder, and the process reads the data store and keeps what it runs in its `manager`
-   folder.
-3. The new administrator chooses the **kind of user registry** from a drop-down (a users file, a database, ...) and fills
-   in what that kind needs. A users file is suggested in the data store (`manager/users.txt`). If no registry is there, the
-   page offers to make it, with a first administrator for it; if one is, the page asks for an administrator of that
-   registry, one of its primary domain, to sign in with. The choice is kept in the data store (`manager/registry.properties`;
-   a secret in an owner-only file the setting refers to), and the process uses the registry at once; the page signs out and
-   the administrator signs in again. If the data store already holds a registry, the process uses it as soon as the data
-   store is set, and the page asks for one of its administrators.
-4. Afterwards, only an administrator of the **primary domain** may change the user registry or the data store (the
-   **Data store** and **User registry** links). Changing the data store copies what is installed (and the process's
-   `manager` folder) to the new place, which must be empty; the old place is left as it was.
-5. The **Users** page adds, changes and removes the users of the process (an administrator can manage the servers). The
-   last administrator can't be removed.
+```
+parley-manager add-administrator admin@example.com
+```
 
-A process that a system service started before this change (it reads `/etc/parley/manager` and `parley-manager.properties`)
-keeps working as it did: it is told where the data store is only as it starts.
+It reads the same settings as the process, asks for a password at the keyboard (twice, not shown; from standard input where
+there is no keyboard), and adds the user with the `admin` permission to the registry (a users file, a database, ...). When the
+registry has no primary domain yet, the user's domain becomes it. **Only administrators of the primary domain can sign in to
+this application.** More users and domains are managed in the registry itself.
 
 - Java 11 or later, Tomcat 10.1 or later (Jakarta Servlet 6.0)
 - Apache License 2.0

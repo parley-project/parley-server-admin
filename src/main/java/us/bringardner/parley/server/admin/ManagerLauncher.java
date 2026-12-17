@@ -19,7 +19,9 @@ import us.bringardner.parley.net.server.ServerManagerMain;
  * Finds out whether the process that runs the servers is there, and starts one when it is not and nothing else is meant to
  * start it. The process is a separate program (so the servers keep running while this application is reloaded or Tomcat
  * is restarted by something else), started from the jars this application carries, with the Java that runs this
- * application. It is told where the settings file of this application is and keeps nothing of its own on a disk.
+ * application. It is given the values this application was deployed with (the data store and the user registry, see
+ * {@link DeploySettings}), so the two always agree; the values are on the command line of the process it starts, where other
+ * users of the machine can see them, so a machine with other users starts the process as a system service instead.
  * <p>
  * Where a system service starts the process (the machine's own service manager, as on a server), this application must not
  * start a second one: the context parameter or system property {@value #SYSTEM_MANAGER_PROPERTY} says so.
@@ -35,20 +37,20 @@ public class ManagerLauncher {
 	private static final int WAIT_MS = 30_000;
 
 	private final int port;
-	private final String settingsFile;
+	private final DeploySettings settings;
 	private final boolean systemManager;
 	private final List<String> classPath;
 	private volatile Process started;
 
 	/**
 	 * @param port the port of the process's JMX connector
-	 * @param settingsFile the full path of this application's settings file, which the process reads to find the data store
+	 * @param settings the values this application was deployed with, which the process is started with
 	 * @param systemManager true when a system service starts the process: this application then never does
 	 * @param classPath what the process runs from; null for what this application runs from
 	 */
-	public ManagerLauncher(int port, String settingsFile, boolean systemManager, List<String> classPath) {
+	public ManagerLauncher(int port, DeploySettings settings, boolean systemManager, List<String> classPath) {
 		this.port = port;
-		this.settingsFile = settingsFile;
+		this.settings = settings;
 		this.systemManager = systemManager;
 		this.classPath = classPath == null ? classPathOf(ManagerLauncher.class.getClassLoader()) : classPath;
 	}
@@ -104,12 +106,17 @@ public class ManagerLauncher {
 		if (systemManager) {
 			throw new ManagerException(409, "A system service starts the process that runs the servers on this machine. Start that service (for example: systemctl start parley-manager)");
 		}
+		if (!settings.isComplete()) {
+			throw new ManagerException(409, settings.missingMessage());
+		}
 		if (classPath.isEmpty()) {
 			throw new ManagerException(503, "The process that runs the servers can't be started: there is nothing to run it from");
 		}
 		List<String> command = new ArrayList<>();
 		command.add(new File(System.getProperty("java.home"), "bin" + File.separator + "java").getPath());
-		command.add("-Dparley.admin.settings=" + settingsFile);
+		for (java.util.Map.Entry<String, String> e : settings.forManager().entrySet()) {
+			command.add("-D" + e.getKey() + "=" + e.getValue());
+		}
 		command.add("-D" + ServerManagerMain.PROPERTY_JMX_PORT + "=" + port);
 		command.add("-D" + ServerManagerMain.PROPERTY_STARTED_BY + "=" + ServerManager.STARTED_BY_ADMIN);
 		command.add("-cp");

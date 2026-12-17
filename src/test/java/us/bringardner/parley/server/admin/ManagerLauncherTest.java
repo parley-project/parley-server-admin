@@ -13,7 +13,6 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -21,7 +20,7 @@ import org.junit.jupiter.api.io.TempDir;
 import jakarta.servlet.http.HttpSession;
 import us.bringardner.parley.net.server.ServerManagerMBean;
 
-/** Finding the process that runs the servers, and starting one that keeps nothing on a disk until the data store is chosen. */
+/** Finding the process that runs the servers, and starting one with the values the page was deployed with. */
 class ManagerLauncherTest {
 
 	@TempDir
@@ -52,25 +51,24 @@ class ManagerLauncherTest {
 		}
 	}
 
-	private long filesUnder(Path p) throws Exception {
-		try (Stream<Path> s = Files.walk(p)) {
-			return s.filter(Files::isRegularFile).count();
-		}
+	private DeploySettings settings() {
+		return new DeploySettings(tempDir.resolve("store").toString(), Map.of(DeploySettings.REGISTRY,
+				"us.bringardner.parley.net.server.FileUserRegistry", DeploySettings.REGISTRY + ".file", tempDir.resolve("users.txt").toString()));
 	}
 
 	@Test
 	void aPortThatAnswersIsReachableAndOneThatDoesNotIsNot() throws Exception {
 		int dead = freePort();
-		ManagerLauncher launcher = new ManagerLauncher(dead, tempDir.resolve("s.properties").toString(), false, List.of());
+		ManagerLauncher launcher = new ManagerLauncher(dead, settings(), false, List.of());
 		assertFalse(launcher.isReachable());
 		try (ServerSocket open = new ServerSocket(0)) {
-			assertTrue(new ManagerLauncher(open.getLocalPort(), "x", false, List.of()).isReachable());
+			assertTrue(new ManagerLauncher(open.getLocalPort(), settings(), false, List.of()).isReachable());
 		}
 	}
 
 	@Test
 	void whereASystemServiceStartsItThePageNeverDoes() throws Exception {
-		ManagerLauncher launcher = new ManagerLauncher(freePort(), tempDir.resolve("s.properties").toString(), true, List.of("x"));
+		ManagerLauncher launcher = new ManagerLauncher(freePort(), settings(), true, List.of("x"));
 		assertFalse(launcher.canStart());
 		ManagerException e = assertThrows(ManagerException.class, launcher::start);
 		assertEquals(409, e.getStatus());
@@ -80,38 +78,42 @@ class ManagerLauncherTest {
 	@Test
 	void anAnsweringProcessIsNotStartedAgain() throws Exception {
 		try (ServerSocket open = new ServerSocket(0)) {
-			ManagerLauncher launcher = new ManagerLauncher(open.getLocalPort(), "x", false, List.of());
+			ManagerLauncher launcher = new ManagerLauncher(open.getLocalPort(), settings(), false, List.of());
 			assertFalse(launcher.start(), "it was there");
 		}
 	}
 
 	@Test
-	void aStartedProcessWritesNothingUntilTheDataStoreIsSet() throws Exception {
+	void aProcessIsNotStartedWithoutTheValuesItNeeds() throws Exception {
+		ManagerLauncher launcher = new ManagerLauncher(freePort(), new DeploySettings("", Map.of()), false, List.of("x"));
+		ManagerException e = assertThrows(ManagerException.class, launcher::start);
+		assertEquals(409, e.getStatus());
+		assertTrue(e.getMessage().contains(DeploySettings.DATA_STORE), e.getMessage());
+	}
+
+	@Test
+	void aStartedProcessRunsWithTheValuesThePageWasDeployedWith() throws Exception {
 		int port = freePort();
-		Path settings = tempDir.resolve("admin").resolve("settings.properties");
-		ManagerLauncher launcher = new ManagerLauncher(port, settings.toString(), false, null);
+		// the registry is a users file, made by the person who installs it: an administrator of the primary domain
+		Files.write(tempDir.resolve("users.txt"), ("domain: example.com , primary=true\nalice@example.com , pw-one , admin\n")
+				.getBytes(StandardCharsets.UTF_8));
+		DeploySettings settings = settings();
+		ManagerLauncher launcher = new ManagerLauncher(port, settings, false, null);
 		try {
 			assertTrue(launcher.start(), "it was not there, and now is");
 			assertTrue(launcher.isReachable());
 			assertFalse(launcher.start(), "a second call finds it");
-			assertEquals(0, filesUnder(tempDir), "no file anywhere");
 
 			JmxManagerAccess access = new JmxManagerAccess(port);
-			assertTrue(access.needsFirstAdministrator());
-			access.firstAdministrator(session, "alice@example.com", "pw-one");
+			assertThrows(ManagerException.class, () -> access.signIn(session, "alice@example.com", "wrong"));
+			access.signIn(session, "alice@example.com", "pw-one");
 			ServerManagerMBean m = access.manager(session);
-			assertFalse(m.isConfigured());
 			assertEquals("admin", m.getStartedBy(), "it says the page started it");
-			assertEquals(0, filesUnder(tempDir), "the first administrator is in memory only");
-
-			// the data store is chosen: the process reads the page's settings file and keeps what it runs there
-			Path store = tempDir.resolve("store");
-			Files.createDirectories(settings.getParent());
-			Files.write(settings, ("dataStore=" + store + "\n").getBytes(StandardCharsets.UTF_8));
-			assertTrue(m.reloadStore());
-			assertTrue(m.isConfigured());
-			assertEquals(store.resolve("manager").toString(), m.getFolder());
-			assertTrue(m.isPrimaryDomainAdministrator(), "the person who made the first administrator still is one");
+			assertEquals(settings.getDataStore(), m.getDataStore());
+			assertEquals(Path.of(settings.getDataStore()).resolve("manager").toString(), m.getFolder());
+			assertEquals("example.com", m.primaryDomain());
+			assertTrue(m.isPrimaryDomainAdministrator());
+			assertEquals(List.of(), settings.differences(m.getDataStore(), m.getRegistryValues()), "the two agree");
 			access.signOut(session);
 		} finally {
 			launcher.destroyStarted();

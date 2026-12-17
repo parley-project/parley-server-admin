@@ -1,5 +1,7 @@
 package us.bringardner.parley.server.admin;
 
+import java.util.Map;
+
 import jakarta.servlet.http.HttpSession;
 import us.bringardner.parley.net.server.ServerManagerMBean;
 
@@ -9,8 +11,10 @@ public class LocalManagerAccess implements ManagerAccess {
 	private final ServerManagerMBean manager;
 	/** what the process would say of the caller, which a call in this JVM has no sign in to tell */
 	volatile boolean primaryDomainAdministrator = true;
-	/** false: the process still uses the registry it made for itself, so the first run asks which to use */
-	volatile boolean registryChosen = true;
+	/** the data store the process says it runs with */
+	volatile String dataStore = "";
+	/** the registry settings the process says it runs with */
+	volatile Map<String, String> registryValues = Map.of();
 	private final ServerManagerMBean seen;
 	volatile boolean gone;
 	volatile boolean signedIn = true;
@@ -22,18 +26,14 @@ public class LocalManagerAccess implements ManagerAccess {
 					switch (method.getName()) {
 					case "isPrimaryDomainAdministrator":
 						return primaryDomainAdministrator;
-					case "isRegistryChosen":
-						return registryChosen;
 					case "signedInAs":
 						return "alice@example.com";
-					case "reloadStore":
-						reloads++;
-						if (reloadMoves) {
-							movedType = registryTypeOnReload;
-						}
-						return reloadMoves;
-					case "getRegistryType":
-						return movedType != null ? movedType : method.invoke(manager, args);
+					case "primaryDomain":
+						return "example.com";
+					case "getDataStore":
+						return dataStore;
+					case "getRegistryValues":
+						return registryValues;
 					default:
 						try {
 							return method.invoke(manager, args);
@@ -63,34 +63,6 @@ public class LocalManagerAccess implements ManagerAccess {
 		if (!"admin".equals(user) || !"secret".equals(password)) {
 			throw new ManagerException(401, "That user and password are not accepted");
 		}
-		signedIn = true;
-	}
-
-	/** how many times the page asked the process to read where the data store is again */
-	volatile int reloads;
-	/** what the process says to being asked to read the data store again: true when it moves there */
-	volatile boolean reloadMoves;
-	/** when the process moves, the registry it then uses (a different one signs the person out) */
-	volatile String registryTypeOnReload;
-	private volatile String movedType;
-
-	/** true makes {@link #needsFirstAdministrator()} say so, until one is made */
-	volatile boolean noAdministrator;
-
-	@Override
-	public boolean needsFirstAdministrator() {
-		return noAdministrator;
-	}
-
-	@Override
-	public void firstAdministrator(HttpSession session, String user, String password) throws ManagerException {
-		if (!noAdministrator) {
-			throw new ManagerException(401, "Not let in");
-		}
-		if (user == null || user.trim().isEmpty() || password == null || password.isEmpty()) {
-			throw new ManagerException(401, "A user name and password are needed");
-		}
-		noAdministrator = false;
 		signedIn = true;
 	}
 

@@ -2,29 +2,14 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
-### Added (2026-12-17: the page finds or starts the process that runs the servers)
+### Changed (2026-12-17: the application is deployed with a data store and a user registry, and does nothing without them)
 
-- **The page uses the process that answers on port 9020, and starts one when none does** (`ManagerLauncher`: the jars the application carries, the Java that runs it, `-Dparley.admin.settings=<its settings file>`; it writes no file). A **Start** button appears when none answers and none could be started; there is no Stop. `parley.admin.systemManager=true` says a system service starts it, so the page never does. API: `POST api/manager/start`; `GET api/manager` says `reachable`, `canStart`, `startedBy` and `managerFolder`.
-- **Nothing is written until the data store is set**, and the first-run order is now: first administrator (in memory), data store, user registry. Setting the data store makes the process read it again (`reloadStore`); a registry the data store already holds signs the person out to sign in with it. A users file is suggested inside the data store.
-
-### Added (2026-12-16: choosing the user registry, and changing the data store)
-
-- **The first run asks which user registry to use** (kind from a drop-down, then what it needs), makes it when it is not there (with its first administrator), or asks for a known administrator of it; the process uses it at once and keeps the choice. API: `GET api/registries`, `GET api/registries/<type>`, `POST api/registries/<type>/exists|create|use`; `GET api/manager` also says `registryChosen`, `registryType`, `signedInAs`, `primaryDomain` and `primaryDomainAdministrator`.
-- **The permission is `admin`**, the registry's own; the first administrator is `name@domain`, and only an administrator of that primary domain may change the registry or the data store.
-- **The data store can be changed** (`POST api/manager/data-store` once it is chosen): everything installed is copied to the new, empty place and the old one is left alone; the secret file alternates between `data-store.secret` and `data-store-2.secret` while it is copied.
-- **A data store on this machine's disk must be inside permitted folders** (`parley.admin.dataRoots`; by default the admin's own folder); links and `..` are resolved first, and the application's own folder is refused.
-- The page has **Data store** and **User registry** links for an administrator of the primary domain, and a second drop-down (the kind of registry).
-
-### Changed (2026-12-16: the admin keeps at most two files on its own disk)
-
-- **Everything the admin keeps (what is installed, the groups, each server's settings) goes in a data store**: a folder at a path or a `filesource:` address, on any file system Parley reaches. The only things on the disk of the machine it runs on are the settings file, which names the data store, and a secret file when the address needs a secret (`password=@file:<path>`, the file holding the secret alone). Both are owner-readable only. The settings file is `.parley-server-admin/settings.properties` in the home folder of the user running it, or what the system property or context parameter **`parley.admin.settings`** names. **`parley.admin.folder` is gone**: the folder it named is now a data store that a person has to choose again, and what is in it is not moved.
-- Until a data store is chosen, everything that reads or keeps what is installed answers 409, and the page, once someone has signed in, asks where to keep it (a folder is suggested). It is chosen through the page (`POST api/manager/data-store`); to use another later, see the entry above.
-- The data store is opened when it is first used, so one that is not reachable at start does not stop the application.
-
-### Added (2026-12-16: the first administrator and the users of the process)
-
-- A process with no administrator (parley-net `ServerManagerMain`) makes the first one from the page: the sign-in form becomes "Make the administrator" (a name, a password twice), and it works once. `ManagerAccess` has `needsFirstAdministrator()` and `firstAdministrator(...)`; the API has `POST manager/first-administrator` and `GET manager` says `firstAdministrator` while it is needed.
-- A **Users** page (`GET/POST users`, `PUT/DELETE users/<name>`): the users of the process's own registry, with administrators marked, adding a user, a new password (typed in a masked field) and removing a user. The last administrator can't be removed. It is shown only when the process's registry can be changed.
+- **Whoever deploys the application gives it two things**, as context parameters in the application's context file outside the war (or system properties): `parley.admin.dataStore` (the data store, a path or a `filesource:` address) and `parley.iam.registry` with the registry's own settings (`parley.iam.registry.file`, a database's URL and password, ...). Nothing else is needed, and the application keeps no file of its own: **no settings file, no secret file, no first-run pages**.
+- **Without either value the application does nothing and says which is missing**: `GET api/manager` answers `{"notSetUp":true,"missing":[...],"message"}` and every other call answers 409 with the same message; the page shows it and has no sign-in form.
+- **Only an administrator of the primary domain signs in** (403 "Only administrators of the primary domain can sign in here" once the registry has accepted the password). The page has no Users, Data store or User registry pages and the application no calls for them: users and domains are the registry's own business, and the first administrator is made with `parley-manager add-administrator name@domain` (parley-net).
+- **The process that runs the servers is deployed with the same two values** (its own settings file, `parley-manager.properties`), and neither side passes values to the other. After signing in, `GET api/manager` says in `differences` where this application's values differ from the ones the process runs with, and the page shows them with a note to restart the process; nothing is blocked. A registry password is never compared or shown.
+- **The page finds or starts the process** (`ManagerLauncher`): it uses the process that answers on port 9020; when none does, and no system service is meant to start it (`parley.admin.systemManager`), it starts one from the jars it carries, with the Java that runs it, and gives it the two values on its command line (so another user of the machine can see them with the process list: where that matters, run the process as a system service). A **Start** button appears when the start fails or the process stops; there is no Stop button. The page says who started the process.
+- **Everything the application keeps** (what is installed, the groups, each server's settings) is in the data store, opened when first used. `AdminSettings`, `dataRoots` and the secret files are gone.
 
 ### Added (2026-12-16: a server that keeps data gets a data folder)
 

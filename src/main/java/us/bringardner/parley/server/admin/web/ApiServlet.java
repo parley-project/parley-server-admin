@@ -18,8 +18,7 @@ import us.bringardner.parley.net.server.ServerManagerMBean;
 import us.bringardner.parley.net.server.ServerManagerMBean.ProblemInfo;
 import us.bringardner.parley.net.server.ServerManagerMBean.ServerTypeInfo;
 import us.bringardner.parley.net.server.ServerManagerMBean.SetupInfo;
-import us.bringardner.parley.net.server.ServerManagerMBean.UserInfo;
-import us.bringardner.parley.server.admin.AdminSettings;
+import us.bringardner.parley.server.admin.DeploySettings;
 import us.bringardner.parley.server.admin.Group;
 import us.bringardner.parley.server.admin.ManagerAccess;
 import us.bringardner.parley.server.admin.ManagerException;
@@ -33,19 +32,14 @@ import us.bringardner.parley.server.admin.SetupStore;
  * the servers says (see {@link ManagerAccess}): the types of server, their settings, and whether a set of values can be
  * used all come from it, and the admin keeps the settings of what is installed and sends them there.
  * <ul>
- * <li>{@code GET manager}: {@code {"signedIn":true,"dataStoreChosen","dataStore","suggestedDataStore","usersChangeable"}}
- * or {@code {"signedIn":false,"status","message","firstAdministrator"}}, the last true when the process has no
- * administrator yet</li>
- * <li>{@code POST manager/signin}, body {@code {"user","password"}}: 200, or 401 or 503 with {@code {"message"}}
- * ({@code POST manager/signout} forgets it)</li>
- * <li>{@code POST manager/first-administrator}, body {@code {"user","password"}}: makes the process's first
- * administrator and signs them in; 200, or 401 (it has one already) or 503</li>
- * <li>{@code POST manager/data-store}, body {@code {"url","secret"}}: where the admin keeps what is installed, once, for
- * someone signed in; 200, 409 when it is chosen already, or 422 with {@code {"problems"}}. Everything that reads or
- * keeps what is installed answers 409 {@code {"message","dataStore":false}} until it is chosen.</li>
- * <li>{@code GET users}, {@code POST users} (body {@code {"name","password","administrator"}}), {@code PUT users/<name>}
- * (body {@code {"password"}}) and {@code DELETE users/<name>}: the users of the process's own registry, for the page's
- * Users section; 422 with {@code {"message"}} when the process refuses, 409 when its registry can't be changed</li>
+ * <li>{@code GET manager}: {@code {"signedIn":true,"signedInAs","startedBy","primaryDomain","dataStore","differences":[...]}},
+ * the last being what differs between the values this application was deployed with and the ones the process that runs
+ * the servers runs with; or {@code {"signedIn":false,"status","message","reachable","canStart"}}; or, while a deployed value
+ * is missing, {@code {"signedIn":false,"notSetUp":true,"missing":[...],"message"}}. Every other call answers 409
+ * {@code {"message","notSetUp":true}} while a deployed value is missing.</li>
+ * <li>{@code POST manager/signin}, body {@code {"user","password"}}: 200, or 401, 403 (not an administrator of the primary
+ * domain) or 503 with {@code {"message"}} ({@code POST manager/signout} forgets it)</li>
+ * <li>{@code POST manager/start}: starts the process that runs the servers when nothing else is meant to</li>
  * <li>{@code GET servers}: {@code {"servers":[{"id","label","description"}]}}</li>
  * <li>{@code GET servers/<id>}: the server and its settings, {@code {"id","label","description","settings":[...]}}</li>
  * <li>{@code POST servers/<id>/check}, body {@code {"group","settings":{name:value}}}: {@code {"problems":[{"key","message"}]}}</li>
@@ -79,6 +73,12 @@ public class ApiServlet extends HttpServlet {
 	@Override
 	protected void service(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
 		try {
+			DeploySettings deployed = deploySettings();
+			if (deployed != null && !deployed.isComplete() && !isManagerStatus(req)) {
+				// nothing is done without the data store and the user registry: say which is missing
+				send(res, 409, Map.of("message", deployed.missingMessage(), "notSetUp", true));
+				return;
+			}
 			super.service(req, res);
 		} catch (ManagerException e) {
 			send(res, e.getStatus(), Map.of("message", e.getMessage()));
@@ -93,6 +93,11 @@ public class ApiServlet extends HttpServlet {
 				throw e;
 			}
 		}
+	}
+
+	private static boolean isManagerStatus(HttpServletRequest req) {
+		String[] p = path(req);
+		return "GET".equals(req.getMethod()) && p.length == 1 && p[0].equals("manager");
 	}
 
 	/** the process went away after the person signed in: the sign in is no use any more */
@@ -114,27 +119,26 @@ public class ApiServlet extends HttpServlet {
 	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
 		String[] p = path(req);
 		if (p.length == 1 && p[0].equals("manager")) {
+			DeploySettings deployed = deploySettings();
+			if (deployed != null && !deployed.isComplete()) {
+				Map<String, Object> out = new LinkedHashMap<>();
+				out.put("signedIn", false);
+				out.put("notSetUp", true);
+				out.put("missing", deployed.missing());
+				out.put("message", deployed.missingMessage());
+				send(res, 200, out);
+				return;
+			}
 			try {
 				ServerManagerMBean m = access().manager(req.getSession(true));
 				Map<String, Object> out = new LinkedHashMap<>();
 				out.put("signedIn", true);
-				AdminSettings settings = settings();
-				boolean chosen = getServletContext().getAttribute(SetupStore.ATTRIBUTE) instanceof SetupStore
-						|| (settings != null && settings.isConfigured());
-				out.put("dataStoreChosen", chosen);
-				if (settings != null) {
-					out.put("dataStore", settings.isConfigured() ? settings.getDataStoreForDisplay() : "");
-					out.put("suggestedDataStore", settings.getSuggestedDataStore());
-					out.put("settingsFile", settings.getLocation());
-				}
-				out.put("usersChangeable", m.isUsersChangeable());
-				out.put("registryChosen", m.isRegistryChosen());
-				out.put("registryType", m.getRegistryType());
 				out.put("signedInAs", m.signedInAs());
 				out.put("startedBy", m.getStartedBy());
-				out.put("managerFolder", m.getFolder());
 				out.put("primaryDomain", m.primaryDomain());
-				out.put("primaryDomainAdministrator", m.isPrimaryDomainAdministrator());
+				out.put("dataStore", deployed == null ? "" : deployed.getDataStore());
+				// the process that runs the servers may have been started with other values than these
+				out.put("differences", deployed == null ? List.of() : deployed.differences(m.getDataStore(), m.getRegistryValues()));
 				send(res, 200, out);
 			} catch (ManagerException e) {
 				Map<String, Object> out = new LinkedHashMap<>();
@@ -157,50 +161,7 @@ public class ApiServlet extends HttpServlet {
 				if (!reachable) {
 					out.put("message", "The process that runs the servers is not running.");
 				}
-				// only a process that can be reached can have no administrator yet
-				out.put("firstAdministrator", reachable && e.getStatus() == 401 && access().needsFirstAdministrator());
 				send(res, 200, out);
-			}
-		} else if (p.length == 1 && p[0].equals("registries")) {
-			List<Map<String, Object>> types = new ArrayList<>();
-			for (ServerManagerMBean.ServerTypeInfo t : manager(req).registryTypes()) {
-				types.add(Map.of("id", t.getId(), "label", t.getLabel()));
-			}
-			send(res, 200, Map.of("types", types));
-		} else if (p.length == 2 && p[0].equals("registries")) {
-			try {
-				List<Map<String, Object>> settings = new ArrayList<>();
-				for (ServerManagerMBean.SettingInfo i : manager(req).describeRegistry(p[1])) {
-					Map<String, Object> m = new LinkedHashMap<>();
-					m.put("key", i.getKey());
-					m.put("label", i.getLabel());
-					m.put("description", i.getDescription());
-					m.put("type", i.getType().toLowerCase());
-					m.put("default", i.getDefaultValue() == null ? "" : i.getDefaultValue());
-					m.put("required", i.isRequired());
-					m.put("advanced", i.isAdvanced());
-					if (i.getAllowed() != null && !i.getAllowed().isEmpty()) {
-						m.put("allowed", i.getAllowed());
-					}
-					settings.add(m);
-				}
-				send(res, 200, Map.of("settings", settings));
-			} catch (IllegalArgumentException e) {
-				send(res, 404, Map.of("message", e.getMessage()));
-			}
-		} else if (p.length == 1 && p[0].equals("users")) {
-			try {
-				List<Map<String, Object>> users = new ArrayList<>();
-				for (UserInfo u : manager(req).users()) {
-					Map<String, Object> m = new LinkedHashMap<>();
-					m.put("name", u.getName());
-					m.put("administrator", u.isAdministrator());
-					m.put("enabled", u.isEnabled());
-					users.add(m);
-				}
-				send(res, 200, Map.of("users", users));
-			} catch (IllegalStateException e) {
-				send(res, 409, Map.of("message", e.getMessage()));
 			}
 		} else if (p.length == 1 && p[0].equals("servers")) {
 			servers(res, manager(req));
@@ -258,10 +219,11 @@ public class ApiServlet extends HttpServlet {
 		if (p.length == 2 && p[0].equals("manager") && p[1].equals("signin")) {
 			Map<String, Object> body = body(req);
 			access().signIn(req.getSession(true), text(body.get("user")), text(body.get("password")));
-			send(res, 200, Map.of("signedIn", true));
-		} else if (p.length == 2 && p[0].equals("manager") && p[1].equals("first-administrator")) {
-			Map<String, Object> body = body(req);
-			access().firstAdministrator(req.getSession(true), text(body.get("user")), text(body.get("password")));
+			// the registry let the user in; only an administrator of the primary domain may use this application
+			if (!access().manager(req.getSession(true)).isPrimaryDomainAdministrator()) {
+				access().signOut(req.getSession(true));
+				throw new ManagerException(403, "Only administrators of the primary domain can sign in here");
+			}
 			send(res, 200, Map.of("signedIn", true));
 		} else if (p.length == 2 && p[0].equals("manager") && p[1].equals("start")) {
 			ManagerLauncher launcher = launcher();
@@ -270,26 +232,6 @@ public class ApiServlet extends HttpServlet {
 				return;
 			}
 			send(res, 200, Map.of("started", launcher.start()));
-		} else if (p.length == 2 && p[0].equals("manager") && p[1].equals("data-store")) {
-			ServerManagerMBean m = manager(req); // only someone signed in says where it is kept
-			if (!m.isPrimaryDomainAdministrator()) {
-				send(res, 403, Map.of("message", "Only an administrator of the primary domain may choose or change the data store"));
-				return;
-			}
-			dataStore(req, res, body(req), m);
-		} else if (p.length == 3 && p[0].equals("registries")) {
-			registry(req, res, p[1], p[2]);
-		} else if (p.length == 1 && p[0].equals("users")) {
-			Map<String, Object> body = body(req);
-			ServerManagerMBean m = manager(req);
-			try {
-				m.addUser(text(body.get("name")), text(body.get("password")), Boolean.TRUE.equals(body.get("administrator")));
-				send(res, 201, Map.of("name", text(body.get("name"))));
-			} catch (IllegalArgumentException e) {
-				send(res, 422, Map.of("message", e.getMessage()));
-			} catch (IllegalStateException e) {
-				send(res, 409, Map.of("message", e.getMessage()));
-			}
 		} else if (p.length == 2 && p[0].equals("manager") && p[1].equals("signout")) {
 			access().signOut(req.getSession(true));
 			send(res, 200, Map.of("signedIn", false));
@@ -350,18 +292,7 @@ public class ApiServlet extends HttpServlet {
 	@Override
 	protected void doDelete(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
 		String[] p = path(req);
-		if (p.length == 2 && p[0].equals("users")) {
-			ServerManagerMBean m = manager(req);
-			try {
-				m.removeUser(p[1]);
-			} catch (IllegalArgumentException e) {
-				send(res, 422, Map.of("message", e.getMessage()));
-				return;
-			} catch (IllegalStateException e) {
-				send(res, 409, Map.of("message", e.getMessage()));
-				return;
-			}
-		} else if (p.length == 2 && p[0].equals("setups")) {
+		if (p.length == 2 && p[0].equals("setups")) {
 			if (store().get(p[1]) == null) {
 				res.sendError(404);
 				return;
@@ -403,19 +334,6 @@ public class ApiServlet extends HttpServlet {
 	@Override
 	protected void doPut(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
 		String[] p = path(req);
-		if (p.length == 2 && p[0].equals("users")) {
-			Map<String, Object> body = body(req);
-			ServerManagerMBean m = manager(req);
-			try {
-				m.changePassword(p[1], text(body.get("password")));
-				send(res, 200, Map.of("name", p[1]));
-			} catch (IllegalArgumentException e) {
-				send(res, 422, Map.of("message", e.getMessage()));
-			} catch (IllegalStateException e) {
-				send(res, 409, Map.of("message", e.getMessage()));
-			}
-			return;
-		}
 		if (p.length == 2 && p[0].equals("setups")) {
 			Setup current = store().get(p[1]);
 			if (current == null) {
@@ -817,38 +735,6 @@ public class ApiServlet extends HttpServlet {
 		return ret;
 	}
 
-	/** exists, create and use, for a registry type */
-	private void registry(HttpServletRequest req, HttpServletResponse res, String type, String what) throws IOException, ManagerException {
-		Map<String, Object> body = body(req);
-		ServerManagerMBean m = manager(req);
-		Map<String, String> settings = values(body);
-		try {
-			switch (what) {
-			case "exists":
-				send(res, 200, Map.of("exists", m.registryExists(type, settings)));
-				break;
-			case "create":
-				m.createRegistry(type, settings, text(body.get("admin")), text(body.get("password")));
-				send(res, 201, Map.of("created", true));
-				break;
-			case "use":
-				m.useRegistry(type, settings, text(body.get("admin")), text(body.get("password")));
-				// the person signed in to the old registry: sign in again, with an administrator of the new one
-				access().signOut(req.getSession(true));
-				send(res, 200, Map.of("signedOut", true));
-				break;
-			default:
-				send(res, 404, Map.of("message", "There is no " + what));
-			}
-		} catch (SecurityException e) {
-			send(res, 403, Map.of("message", e.getMessage()));
-		} catch (IllegalArgumentException e) {
-			send(res, 422, Map.of("message", e.getMessage()));
-		} catch (IllegalStateException | java.io.UncheckedIOException e) {
-			send(res, 409, Map.of("message", e.getMessage()));
-		}
-	}
-
 	private ServerManagerMBean manager(HttpServletRequest req) throws ManagerException {
 		return access().manager(req.getSession(true));
 	}
@@ -880,67 +766,27 @@ public class ApiServlet extends HttpServlet {
 				? (ManagerLauncher) attribute : null;
 	}
 
-	private AdminSettings settings() {
-		Object attribute = getServletContext().getAttribute(AdminSettings.ATTRIBUTE);
-		return attribute instanceof AdminSettings ? (AdminSettings) attribute : null;
+	private DeploySettings deploySettings() {
+		Object attribute = getServletContext().getAttribute(DeploySettings.ATTRIBUTE);
+		return attribute instanceof DeploySettings ? (DeploySettings) attribute : null;
 	}
 
-	/** The data store, opened the first time it is used (so one that was not there at start can be chosen later) */
+	/** The data store, opened the first time it is used */
 	private synchronized SetupStore store() {
 		Object attribute = getServletContext().getAttribute(SetupStore.ATTRIBUTE);
 		if (attribute instanceof SetupStore) {
 			return (SetupStore) attribute;
 		}
-		AdminSettings settings = settings();
-		if (settings == null || !settings.isConfigured()) {
-			throw new NoDataStore("Say where to keep what is installed");
+		DeploySettings settings = deploySettings();
+		if (settings == null || !settings.isComplete()) {
+			throw new NoDataStore(settings == null ? "This application has no settings" : settings.missingMessage());
 		}
 		try {
 			SetupStore opened = new SetupStore(settings.open());
 			getServletContext().setAttribute(SetupStore.ATTRIBUTE, opened);
 			return opened;
 		} catch (IOException e) {
-			throw new NoDataStore("The data store " + settings.getDataStoreForDisplay() + " can't be used: " + e.getMessage());
-		}
-	}
-
-	/** Keep where the data store is, and open it; once it is chosen, this changes it, copying what is installed to the new one */
-	private synchronized void dataStore(HttpServletRequest req, HttpServletResponse res, Map<String, Object> body, ServerManagerMBean m) throws IOException, ManagerException {
-		AdminSettings settings = settings();
-		if (settings == null) {
-			throw new IllegalStateException("The application has nowhere to keep its settings");
-		}
-		try {
-			Map<String, Object> out = new LinkedHashMap<>();
-			if (settings.isConfigured()) {
-				out.put("copied", settings.change(text(body.get("url")), text(body.get("secret"))));
-				getServletContext().removeAttribute(SetupStore.ATTRIBUTE); // opened again, at the new place
-			} else {
-				settings.configure(text(body.get("url")), text(body.get("secret")));
-			}
-			store();
-			out.put("dataStore", settings.getDataStoreForDisplay());
-			// the process that runs the servers reads the settings again: it keeps what it runs, and the registry it holds, there
-			String before = m.getRegistryType();
-			boolean moved;
-			try {
-				moved = m.reloadStore();
-			} catch (SecurityException | IllegalStateException e) {
-				send(res, 422, Map.of("problems", List.of(Map.of("key", "url", "message",
-						"The place is kept, but the process that runs the servers can't use it: " + e.getMessage()))));
-				return;
-			}
-			out.put("processMoved", moved);
-			if (moved && !before.equals(m.getRegistryType())) {
-				// the data store holds a user registry: the person signs in again with one of its users
-				access().signOut(req.getSession(true));
-				out.put("signedOut", true);
-			}
-			send(res, 200, out);
-		} catch (IllegalStateException e) {
-			send(res, 409, Map.of("message", e.getMessage()));
-		} catch (IllegalArgumentException | IOException e) {
-			send(res, 422, Map.of("problems", List.of(Map.of("key", "url", "message", String.valueOf(e.getMessage())))));
+			throw new NoDataStore("The data store " + settings.getDataStore() + " can't be used: " + e.getMessage());
 		}
 	}
 
