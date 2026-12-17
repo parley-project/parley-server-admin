@@ -157,6 +157,15 @@ public class AdminSettings {
 		return new AdminSettings(FileSource.of(named.trim()));
 	}
 
+	/** @return the full path of the settings file, for the process that runs the servers, which reads it */
+	public String getFilePath() {
+		try {
+			return file.getAbsolutePath();
+		} catch (RuntimeException e) {
+			return file.toString();
+		}
+	}
+
 	/** @return where the settings file is, for showing to the administrator */
 	public String getLocation() {
 		return file.toString();

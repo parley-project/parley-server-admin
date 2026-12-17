@@ -25,6 +25,7 @@ import us.bringardner.parley.server.admin.ManagerAccess;
 import us.bringardner.parley.server.admin.ManagerException;
 import us.bringardner.parley.server.admin.ServerModel;
 import us.bringardner.parley.server.admin.Setup;
+import us.bringardner.parley.server.admin.ManagerLauncher;
 import us.bringardner.parley.server.admin.SetupStore;
 
 /**
@@ -130,6 +131,8 @@ public class ApiServlet extends HttpServlet {
 				out.put("registryChosen", m.isRegistryChosen());
 				out.put("registryType", m.getRegistryType());
 				out.put("signedInAs", m.signedInAs());
+				out.put("startedBy", m.getStartedBy());
+				out.put("managerFolder", m.getFolder());
 				out.put("primaryDomain", m.primaryDomain());
 				out.put("primaryDomainAdministrator", m.isPrimaryDomainAdministrator());
 				send(res, 200, out);
@@ -138,8 +141,24 @@ public class ApiServlet extends HttpServlet {
 				out.put("signedIn", false);
 				out.put("status", e.getStatus());
 				out.put("message", e.getMessage());
+				ManagerLauncher launcher = launcher();
+				boolean reachable = launcher == null || launcher.isReachable();
+				if (!reachable && launcher.canStart() && autoStart.compareAndSet(false, true)) {
+					// nothing answers and nothing else is meant to start it: start it, once; the Start button tries again
+					try {
+						launcher.start();
+						reachable = true;
+					} catch (ManagerException started) {
+						out.put("startProblem", started.getMessage());
+					}
+				}
+				out.put("reachable", reachable);
+				out.put("canStart", launcher != null && launcher.canStart());
+				if (!reachable) {
+					out.put("message", "The process that runs the servers is not running.");
+				}
 				// only a process that can be reached can have no administrator yet
-				out.put("firstAdministrator", e.getStatus() == 401 && access().needsFirstAdministrator());
+				out.put("firstAdministrator", reachable && e.getStatus() == 401 && access().needsFirstAdministrator());
 				send(res, 200, out);
 			}
 		} else if (p.length == 1 && p[0].equals("registries")) {
@@ -244,13 +263,20 @@ public class ApiServlet extends HttpServlet {
 			Map<String, Object> body = body(req);
 			access().firstAdministrator(req.getSession(true), text(body.get("user")), text(body.get("password")));
 			send(res, 200, Map.of("signedIn", true));
+		} else if (p.length == 2 && p[0].equals("manager") && p[1].equals("start")) {
+			ManagerLauncher launcher = launcher();
+			if (launcher == null) {
+				send(res, 409, Map.of("message", "This application can't start the process that runs the servers"));
+				return;
+			}
+			send(res, 200, Map.of("started", launcher.start()));
 		} else if (p.length == 2 && p[0].equals("manager") && p[1].equals("data-store")) {
 			ServerManagerMBean m = manager(req); // only someone signed in says where it is kept
 			if (!m.isPrimaryDomainAdministrator()) {
 				send(res, 403, Map.of("message", "Only an administrator of the primary domain may choose or change the data store"));
 				return;
 			}
-			dataStore(res, body(req));
+			dataStore(req, res, body(req), m);
 		} else if (p.length == 3 && p[0].equals("registries")) {
 			registry(req, res, p[1], p[2]);
 		} else if (p.length == 1 && p[0].equals("users")) {
@@ -844,6 +870,16 @@ public class ApiServlet extends HttpServlet {
 		}
 	}
 
+	/** set once the application has tried to start the process that runs the servers on its own */
+	private final java.util.concurrent.atomic.AtomicBoolean autoStart = new java.util.concurrent.atomic.AtomicBoolean();
+
+	/** the way to start the process, only while the application reaches the process over JMX (it is not something else's to start otherwise) */
+	private ManagerLauncher launcher() {
+		Object attribute = getServletContext().getAttribute(ManagerLauncher.ATTRIBUTE);
+		return attribute instanceof ManagerLauncher && access() instanceof us.bringardner.parley.server.admin.JmxManagerAccess
+				? (ManagerLauncher) attribute : null;
+	}
+
 	private AdminSettings settings() {
 		Object attribute = getServletContext().getAttribute(AdminSettings.ATTRIBUTE);
 		return attribute instanceof AdminSettings ? (AdminSettings) attribute : null;
@@ -869,7 +905,7 @@ public class ApiServlet extends HttpServlet {
 	}
 
 	/** Keep where the data store is, and open it; once it is chosen, this changes it, copying what is installed to the new one */
-	private synchronized void dataStore(HttpServletResponse res, Map<String, Object> body) throws IOException {
+	private synchronized void dataStore(HttpServletRequest req, HttpServletResponse res, Map<String, Object> body, ServerManagerMBean m) throws IOException, ManagerException {
 		AdminSettings settings = settings();
 		if (settings == null) {
 			throw new IllegalStateException("The application has nowhere to keep its settings");
@@ -884,6 +920,22 @@ public class ApiServlet extends HttpServlet {
 			}
 			store();
 			out.put("dataStore", settings.getDataStoreForDisplay());
+			// the process that runs the servers reads the settings again: it keeps what it runs, and the registry it holds, there
+			String before = m.getRegistryType();
+			boolean moved;
+			try {
+				moved = m.reloadStore();
+			} catch (SecurityException | IllegalStateException e) {
+				send(res, 422, Map.of("problems", List.of(Map.of("key", "url", "message",
+						"The place is kept, but the process that runs the servers can't use it: " + e.getMessage()))));
+				return;
+			}
+			out.put("processMoved", moved);
+			if (moved && !before.equals(m.getRegistryType())) {
+				// the data store holds a user registry: the person signs in again with one of its users
+				access().signOut(req.getSession(true));
+				out.put("signedOut", true);
+			}
 			send(res, 200, out);
 		} catch (IllegalStateException e) {
 			send(res, 409, Map.of("message", e.getMessage()));

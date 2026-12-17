@@ -736,6 +736,69 @@ class WebAppTest {
 	}
 
 	@Test
+	void theProcessIsToldToReadTheDataStoreAgainAndAUsersRegistryInItSignsThePersonOut() throws Exception {
+		noDataStore();
+		String where = base.getChild("moved-" + System.nanoTime()).getAbsolutePath().replace("\\", "/");
+		// a process that is told only as it starts: nothing moves, the person stays signed in
+		Response r = send("POST", "/api/manager/data-store", "{\"url\":\"" + where + "\"}");
+		assertEquals(200, r.statusCode());
+		assertEquals(1, access.reloads);
+		JsonNode out = JSON.readTree(r.body());
+		assertFalse(out.get("processMoved").asBoolean());
+		assertFalse(out.has("signedOut"));
+		assertTrue(JSON.readTree(get("/api/manager").body()).get("signedIn").asBoolean());
+
+		// a process that moves, and finds a different registry in the data store: the person signs in again
+		noDataStore();
+		access.reloadMoves = true;
+		access.registryTypeOnReload = "us.bringardner.parley.net.server.FileUserRegistry";
+		r = send("POST", "/api/manager/data-store", "{\"url\":\"" + where + "-two\"}");
+		assertEquals(200, r.statusCode());
+		out = JSON.readTree(r.body());
+		assertTrue(out.get("processMoved").asBoolean());
+		assertTrue(out.get("signedOut").asBoolean());
+		assertFalse(JSON.readTree(get("/api/manager").body()).get("signedIn").asBoolean());
+	}
+
+	@Test
+	void aProcessThatIsNotThereIsSaidSoAndOnlyStartedWhereNoSystemServiceIsMeantTo() throws Exception {
+		int dead;
+		try (java.net.ServerSocket s = new java.net.ServerSocket(0)) {
+			dead = s.getLocalPort();
+		}
+		jakarta.servlet.ServletContext context = server.getContext().getServletContext();
+		try {
+			context.setAttribute(ManagerAccess.ATTRIBUTE, new JmxManagerAccess(dead));
+			// a system service starts it on this machine: the page says so, offers no Start, and refuses to start one
+			context.setAttribute(ManagerLauncher.ATTRIBUTE, new ManagerLauncher(dead, "x", true, List.of()));
+			JsonNode status = JSON.readTree(get("/api/manager").body());
+			assertFalse(status.get("signedIn").asBoolean());
+			assertFalse(status.get("reachable").asBoolean());
+			assertFalse(status.get("canStart").asBoolean());
+			assertFalse(status.get("firstAdministrator").asBoolean());
+			assertTrue(status.get("message").asText().contains("not running"), status.toString());
+			Response start = send("POST", "/api/manager/start", "{}");
+			assertEquals(409, start.statusCode());
+			assertTrue(start.body().contains("system service"), start.body());
+
+			// nothing is meant to start it and nothing can be run from: it is not there, and the page offers to start it
+			context.setAttribute(ManagerLauncher.ATTRIBUTE, new ManagerLauncher(dead, "x", false, List.of()));
+			Response again = send("POST", "/api/manager/start", "{}");
+			assertEquals(503, again.statusCode(), "there is nothing to run it from");
+		} finally {
+			context.removeAttribute(ManagerLauncher.ATTRIBUTE);
+		}
+	}
+
+	@Test
+	void whoStartedTheProcessAndWhereItKeepsItsFilesAreSaidToAPersonSignedIn() throws Exception {
+		JsonNode status = JSON.readTree(get("/api/manager").body());
+		assertTrue(status.get("signedIn").asBoolean());
+		assertEquals("system", status.get("startedBy").asText());
+		assertTrue(status.has("managerFolder"));
+	}
+
+	@Test
 	void aDataStoreChosenBeforeIsOpenedWhenItIsFirstUsed() throws Exception {
 		AdminSettings settings = noDataStore();
 		String where = base.getChild("kept-" + System.nanoTime()).getAbsolutePath().replace("\\", "/");

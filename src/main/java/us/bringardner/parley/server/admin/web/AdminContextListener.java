@@ -8,6 +8,7 @@ import jakarta.servlet.ServletContextListener;
 import us.bringardner.parley.server.admin.AdminSettings;
 import us.bringardner.parley.server.admin.JmxManagerAccess;
 import us.bringardner.parley.server.admin.ManagerAccess;
+import us.bringardner.parley.server.admin.ManagerLauncher;
 
 /**
  * Gives the application the way to reach the process that runs the servers and its settings file, unless they were put in
@@ -54,6 +55,17 @@ public class AdminContextListener implements ServletContextListener {
 			} catch (IOException e) {
 				throw new IllegalStateException("The settings file can't be reached: " + e, e);
 			}
+		}
+		if (context.getAttribute(ManagerLauncher.ATTRIBUTE) == null && context.getAttribute(AdminSettings.ATTRIBUTE) instanceof AdminSettings
+				&& context.getAttribute(ManagerAccess.ATTRIBUTE) instanceof JmxManagerAccess) {
+			String system = context.getInitParameter(ManagerLauncher.SYSTEM_MANAGER_PROPERTY);
+			if (system == null || system.trim().isEmpty()) {
+				system = System.getProperty(ManagerLauncher.SYSTEM_MANAGER_PROPERTY, "false");
+			}
+			AdminSettings settings = (AdminSettings) context.getAttribute(AdminSettings.ATTRIBUTE);
+			String real = context.getRealPath("/WEB-INF");
+			context.setAttribute(ManagerLauncher.ATTRIBUTE, new ManagerLauncher(((JmxManagerAccess) context.getAttribute(ManagerAccess.ATTRIBUTE)).getPort(),
+					settings.getFilePath(), Boolean.parseBoolean(system.trim()), ManagerLauncher.classPathOf(real, getClass().getClassLoader())));
 		}
 		// the place that keeps what is installed is opened when it is first used (see ApiServlet), after the person
 		// has signed in and, with no settings file yet, has said where it is

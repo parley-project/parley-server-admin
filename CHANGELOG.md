@@ -2,6 +2,11 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Added (2026-12-17: the page finds or starts the process that runs the servers)
+
+- **The page uses the process that answers on port 9020, and starts one when none does** (`ManagerLauncher`: the jars the application carries, the Java that runs it, `-Dparley.admin.settings=<its settings file>`; it writes no file). A **Start** button appears when none answers and none could be started; there is no Stop. `parley.admin.systemManager=true` says a system service starts it, so the page never does. API: `POST api/manager/start`; `GET api/manager` says `reachable`, `canStart`, `startedBy` and `managerFolder`.
+- **Nothing is written until the data store is set**, and the first-run order is now: first administrator (in memory), data store, user registry. Setting the data store makes the process read it again (`reloadStore`); a registry the data store already holds signs the person out to sign in with it. A users file is suggested inside the data store.
+
 ### Added (2026-12-16: choosing the user registry, and changing the data store)
 
 - **The first run asks which user registry to use** (kind from a drop-down, then what it needs), makes it when it is not there (with its first administrator), or asks for a known administrator of it; the process uses it at once and keeps the choice. API: `GET api/registries`, `GET api/registries/<type>`, `POST api/registries/<type>/exists|create|use`; `GET api/manager` also says `registryChosen`, `registryType`, `signedInAs`, `primaryDomain` and `primaryDomainAdministrator`.

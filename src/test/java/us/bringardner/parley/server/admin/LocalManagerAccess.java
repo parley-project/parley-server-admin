@@ -26,6 +26,14 @@ public class LocalManagerAccess implements ManagerAccess {
 						return registryChosen;
 					case "signedInAs":
 						return "alice@example.com";
+					case "reloadStore":
+						reloads++;
+						if (reloadMoves) {
+							movedType = registryTypeOnReload;
+						}
+						return reloadMoves;
+					case "getRegistryType":
+						return movedType != null ? movedType : method.invoke(manager, args);
 					default:
 						try {
 							return method.invoke(manager, args);
@@ -57,6 +65,14 @@ public class LocalManagerAccess implements ManagerAccess {
 		}
 		signedIn = true;
 	}
+
+	/** how many times the page asked the process to read where the data store is again */
+	volatile int reloads;
+	/** what the process says to being asked to read the data store again: true when it moves there */
+	volatile boolean reloadMoves;
+	/** when the process moves, the registry it then uses (a different one signs the person out) */
+	volatile String registryTypeOnReload;
+	private volatile String movedType;
 
 	/** true makes {@link #needsFirstAdministrator()} say so, until one is made */
 	volatile boolean noAdministrator;

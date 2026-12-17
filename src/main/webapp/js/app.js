@@ -66,6 +66,9 @@
 	var signedInAs = '';
 	var primaryAdmin = false; // the signed-in user is an administrator of the primary domain: only such a user changes the registry or the data store
 	var currentDataStore = '';
+	var startedBy = ''; // 'system' (a service) or 'admin' (this page started it)
+	var managerFolder = ''; // where the process keeps its files, inside the data store
+	var canStart = false; // nothing answers, and this page may start the process
 
 	// shows who is signed in to the process, or why not; true when the servers can be used
 	function refreshManager() {
@@ -79,6 +82,10 @@
 			signedInAs = (r.data && r.data.signedInAs) || '';
 			primaryAdmin = signedIn && !!(r.data && r.data.primaryDomainAdministrator);
 			currentDataStore = (r.data && r.data.dataStore) || '';
+			startedBy = (r.data && r.data.startedBy) || '';
+			managerFolder = (r.data && r.data.managerFolder) || '';
+			canStart = !signedIn && !!(r.data && r.data.reachable === false && r.data.canStart);
+			$('startManager').hidden = !canStart;
 			$('adminLinks').hidden = !(primaryAdmin && registryChosen && dataStoreChosen);
 			$('manager').hidden = false;
 			$('signinForm').hidden = signedIn;
@@ -87,11 +94,15 @@
 			$('password').autocomplete = firstAdministrator ? 'new-password' : 'current-password';
 			$('usersLink').hidden = !usersChangeable;
 			$('managerNote').textContent = signedIn
-				? 'Signed in to the process that runs the servers.'
+				? 'Signed in to the process that runs the servers' + (startedBy === 'admin' ? ' (started by this page).' : startedBy === 'system' ? ' (started by the system).' : '.')
+				: r.data && r.data.reachable === false
+					? (r.data.startProblem ? r.data.startProblem + ' ' : '') + (r.data.canStart
+						? 'The process that runs the servers is not running. Start it, then sign in.'
+						: 'The process that runs the servers is not running. A system service starts it on this machine: start that service, then sign in.')
 				: firstAdministrator
 					? 'There is no administrator yet. Choose the name and password of the first one. The name is name@domain, such as admin@example.com: the domain becomes the primary domain, whose administrators alone may later change where the users and the installed servers are kept. You are signed in as soon as it is made.'
 					: (r.data && r.data.message) || 'The process that runs the servers could not be asked.';
-			if (r.data && r.data.status === 503) {
+			if (r.data && (r.data.status === 503 || r.data.reachable === false)) {
 				// nothing to sign in to until it answers: the button tries again
 				$('signin').textContent = 'Try again';
 			} else {
@@ -132,6 +143,16 @@
 			}
 			return refreshManager().then(function (ok) { return ok && registryChosen && dataStoreChosen ? loadServers() : null; }).then(route);
 		}).catch(function (e) { problem('Signing in failed: ' + e.message); });
+	}
+
+	function startManager() {
+		problem('');
+		$('startManager').disabled = true;
+		api('POST', 'manager/start').then(function (r) {
+			$('startManager').disabled = false;
+			if (r.status !== 200) { problem((r.data && r.data.message) || ('The server answered ' + r.status)); return null; }
+			return refreshManager().then(route);
+		}).catch(function (e) { $('startManager').disabled = false; problem('The process could not be started: ' + e.message); });
 	}
 
 	function signOut() {
@@ -1009,7 +1030,12 @@
 		if (!type) { return Promise.resolve(); }
 		return api('GET', 'registries/' + encodeURIComponent(type)).then(function (r) {
 			if (r.status !== 200) { throw new Error((r.data && r.data.message) || ('The server answered ' + r.status)); }
-			registry.form = settingsForm(r.data.settings, {}, {});
+			var initial = {};
+			// a file of users is kept in the data store, with what else the process keeps
+			if (/FileUserRegistry$/.test(type) && managerFolder) {
+				initial['parley.iam.registry.file'] = managerFolder + (managerFolder.indexOf('\\') >= 0 ? '\\' : '/') + 'users.txt';
+			}
+			registry.form = settingsForm(r.data.settings, initial, {});
 			box.appendChild(registry.form.element);
 		});
 	}
@@ -1098,7 +1124,17 @@
 			}
 			var changed = dataStoreChosen;
 			dataStoreChosen = true;
-			return refreshManager().then(loadServers).then(function () {
+			if (r.data && r.data.signedOut) {
+				// the data store holds a user registry already: the person signs in with one of its users
+				servers = [];
+				fillServers();
+				return refreshManager().then(function () {
+					location.hash = '#/';
+					route();
+					$('managerNote').textContent = 'The data store holds a user registry. Sign in with one of its administrators.';
+				});
+			}
+			return refreshManager().then(function (ok) { return ok && registryChosen ? loadServers() : null; }).then(function () {
 				location.hash = '#/';
 				route();
 				if (changed) { flash('The installed servers are copied to ' + (r.data.dataStore || 'the new place') + ' (' + (r.data.copied || 0) + ' files). The old place is as it was.'); }
@@ -1195,8 +1231,8 @@
 		var flashed = !$('flash').hidden;
 		problem('');
 		var parts = location.hash.replace(/^#\/?/, '').split('/');
-		if (signedIn && !registryChosen) { flash(''); registryPage(); }
-		else if (signedIn && !dataStoreChosen) { flash(''); dataStorePage(); }
+		if (signedIn && !dataStoreChosen) { flash(''); dataStorePage(); }
+		else if (signedIn && !registryChosen) { flash(''); registryPage(); }
 		else if (parts[0] === 'registry' && primaryAdmin) { flash(''); registryPage(); }
 		else if (parts[0] === 'data-store' && primaryAdmin) { flash(''); dataStorePage(); }
 		else if (parts[0] === 'users' && usersChangeable) { flash(''); usersPage(); }
@@ -1219,6 +1255,7 @@
 	$('restart').addEventListener('click', function () { control('restart'); });
 	$('turn').addEventListener('click', function () { control(current && current.state && current.state.on === false ? 'on' : 'off'); });
 	$('signin').addEventListener('click', signIn);
+	$('startManager').addEventListener('click', startManager);
 	$('signout').addEventListener('click', signOut);
 	$('saveDataStore').addEventListener('click', saveDataStore);
 	$('registryType').addEventListener('change', function () { registryFields().catch(function (e) { registryProblem(e.message); }); });

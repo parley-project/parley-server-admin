@@ -29,6 +29,11 @@ public class JmxManagerAccess implements ManagerAccess {
 		this.port = port;
 	}
 
+	/** @return the port of the process's JMX connector */
+	public int getPort() {
+		return port;
+	}
+
 	/** A connection, closed when the session lets it go */
 	private static final class Link implements HttpSessionBindingListener {
 		final JMXConnector connector;
