@@ -46,7 +46,7 @@ public class SetupStore {
 
 	/** @return where the files are kept, for showing to the administrator */
 	public String getLocation() {
-		return folder.toString();
+		return us.bringardner.parley.files.FileSourceFactory.safe(folder.toString());
 	}
 
 	/** @return everything installed, in the order it was installed */

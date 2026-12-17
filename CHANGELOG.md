@@ -2,6 +2,17 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Changed (2026-12-16: the admin keeps at most two files on its own disk)
+
+- **Everything the admin keeps (what is installed, the groups, each server's settings) goes in a data store**: a folder at a path or a `filesource:` address, on any file system Parley reaches. The only things on the disk of the machine it runs on are the settings file, which names the data store, and a secret file when the address needs a secret (`password=@file:<path>`, the file holding the secret alone). Both are owner-readable only. The settings file is `.parley-server-admin/settings.properties` in the home folder of the user running it, or what the system property or context parameter **`parley.admin.settings`** names. **`parley.admin.folder` is gone**: the folder it named is now a data store that a person has to choose again, and what is in it is not moved.
+- Until a data store is chosen, everything that reads or keeps what is installed answers 409, and the page, once someone has signed in, asks where to keep it (a folder is suggested). It is chosen once through the page (`POST api/manager/data-store`); to use another, change the settings file and restart.
+- The data store is opened when it is first used, so one that is not reachable at start does not stop the application.
+
+### Added (2026-12-16: the first administrator and the users of the process)
+
+- A process with no administrator (parley-net `ServerManagerMain`) makes the first one from the page: the sign-in form becomes "Make the administrator" (a name, a password twice), and it works once. `ManagerAccess` has `needsFirstAdministrator()` and `firstAdministrator(...)`; the API has `POST manager/first-administrator` and `GET manager` says `firstAdministrator` while it is needed.
+- A **Users** page (`GET/POST users`, `PUT/DELETE users/<name>`): the users of the process's own registry, with administrators marked, adding a user, a new password (typed in a masked field) and removing a user. The last administrator can't be removed. It is shown only when the process's registry can be changed.
+
 ### Added (2026-12-16: a server that keeps data gets a data folder)
 
 - When a type of server has a `dataStore` setting and the person gave no value, the admin sends the process's own data folder for the set-up (`<process folder>/data/<id>`, which the process reports) with the other settings, so the server starts with no folder made on the host. A value the person gave is sent as it is, and the admin does not keep the one it plugged in.

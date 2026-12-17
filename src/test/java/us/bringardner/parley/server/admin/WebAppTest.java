@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 
@@ -656,5 +657,124 @@ class WebAppTest {
 		} finally {
 			access.signedIn = true;
 		}
+	}
+
+	// ------------------------------------------------------------------ first administrator, data store and users
+
+	private static String settingsFileName() {
+		return "settings-" + System.nanoTime() + ".properties";
+	}
+
+	/** an admin with nothing chosen yet, its settings file in a folder of its own */
+	private AdminSettings noDataStore() throws IOException {
+		AdminSettings s = new AdminSettings(base.getChild("admin-" + System.nanoTime()).getChild(settingsFileName()));
+		server.getContext().getServletContext().setAttribute(AdminSettings.ATTRIBUTE, s);
+		server.getContext().getServletContext().removeAttribute(SetupStore.ATTRIBUTE);
+		return s;
+	}
+
+	@Test
+	void aProcessWithNoAdministratorOffersToMakeTheFirstOne() throws Exception {
+		access.signedIn = false;
+		access.noAdministrator = true;
+		JsonNode status = JSON.readTree(get("/api/manager").body());
+		assertFalse(status.get("signedIn").asBoolean());
+		assertTrue(status.get("firstAdministrator").asBoolean());
+
+		assertEquals(401, send("POST", "/api/manager/first-administrator", "{\"user\":\"\",\"password\":\"\"}").statusCode(), "a name and password are needed");
+		assertEquals(200, send("POST", "/api/manager/first-administrator", "{\"user\":\"alice\",\"password\":\"pw\"}").statusCode());
+		status = JSON.readTree(get("/api/manager").body());
+		assertTrue(status.get("signedIn").asBoolean());
+		// it works once
+		access.signedIn = false;
+		assertFalse(JSON.readTree(get("/api/manager").body()).get("firstAdministrator").asBoolean());
+		assertEquals(401, send("POST", "/api/manager/first-administrator", "{\"user\":\"mallory\",\"password\":\"pw\"}").statusCode());
+	}
+
+	@Test
+	void withNoDataStoreChosenWhatIsInstalledAsksForOneUntilItIsGiven() throws Exception {
+		AdminSettings settings = noDataStore();
+		Response r = get("/api/setups");
+		assertEquals(409, r.statusCode());
+		assertFalse(JSON.readTree(r.body()).get("dataStore").asBoolean());
+		assertEquals(409, send("POST", "/api/groups", "{\"name\":\"G\"}").statusCode());
+
+		JsonNode status = JSON.readTree(get("/api/manager").body());
+		assertTrue(status.get("signedIn").asBoolean());
+		assertFalse(status.get("dataStoreChosen").asBoolean());
+		assertTrue(status.get("suggestedDataStore").asText().endsWith("data"), status.toString());
+
+		assertEquals(422, send("POST", "/api/manager/data-store", "{\"url\":\"\"}").statusCode());
+		String where = base.getChild("chosen-" + System.nanoTime()).getAbsolutePath().replace("\\", "/");
+		assertEquals(200, send("POST", "/api/manager/data-store", "{\"url\":\"" + where + "\"}").statusCode());
+		assertTrue(settings.isConfigured());
+		assertTrue(JSON.readTree(get("/api/manager").body()).get("dataStoreChosen").asBoolean());
+
+		assertEquals(200, get("/api/setups").statusCode());
+		assertEquals(201, send("POST", "/api/groups", "{\"name\":\"G\"}").statusCode());
+		assertTrue(base.getChild(new java.io.File(where).getName()).getChild(SetupStore.GROUPS).exists(), "what is installed is kept in the data store");
+		assertEquals(409, send("POST", "/api/manager/data-store", "{\"url\":\"" + where + "-other\"}").statusCode(), "it is chosen once");
+	}
+
+	@Test
+	void aDataStoreChosenBeforeIsOpenedWhenItIsFirstUsed() throws Exception {
+		AdminSettings settings = noDataStore();
+		String where = base.getChild("kept-" + System.nanoTime()).getAbsolutePath().replace("\\", "/");
+		settings.configure(where, null);
+		// the application started with the file already there: nothing was opened yet
+		assertEquals(200, get("/api/setups").statusCode());
+		assertTrue(JSON.readTree(get("/api/manager").body()).get("dataStoreChosen").asBoolean());
+	}
+
+	@Test
+	void onlySomeoneSignedInChoosesTheDataStore() throws Exception {
+		noDataStore();
+		access.signedIn = false;
+		assertEquals(401, send("POST", "/api/manager/data-store", "{\"url\":\"" + base.getAbsolutePath().replace("\\", "/") + "/x\"}").statusCode());
+	}
+
+	@Test
+	void theProcessUsersAreSeenAddedChangedAndRemoved() throws Exception {
+		FileSource dir = base.getChild("users-" + System.nanoTime());
+		dir.mkdirs();
+		FileSource file = dir.getChild("users.txt");
+		try (java.io.OutputStream out = file.getOutputStream()) {
+			out.write("admin , secret-pw , parley-admin\n".getBytes(StandardCharsets.UTF_8));
+		}
+		us.bringardner.parley.net.server.FileUserRegistry registry = new us.bringardner.parley.net.server.FileUserRegistry();
+		registry.initialize(file);
+		try {
+			manager.setUserRegistry(registry);
+			assertTrue(JSON.readTree(get("/api/manager").body()).get("usersChangeable").asBoolean());
+			JsonNode users = JSON.readTree(get("/api/users").body()).get("users");
+			assertEquals(1, users.size());
+			assertEquals("admin", users.get(0).get("name").asText());
+			assertTrue(users.get(0).get("administrator").asBoolean());
+
+			assertEquals(201, send("POST", "/api/users", "{\"name\":\"bob\",\"password\":\"bobs-pw\",\"administrator\":false}").statusCode());
+			assertEquals(422, send("POST", "/api/users", "{\"name\":\"bob\",\"password\":\"again\"}").statusCode(), "a name is taken");
+			assertEquals(422, send("POST", "/api/users", "{\"name\":\"carol\",\"password\":\"\"}").statusCode(), "a password is needed");
+			users = JSON.readTree(get("/api/users").body()).get("users");
+			assertEquals(2, users.size());
+			assertFalse(users.get(1).get("administrator").asBoolean());
+
+			assertEquals(200, send("PUT", "/api/users/bob", "{\"password\":\"new-pw\"}").statusCode());
+			assertEquals(422, send("PUT", "/api/users/nobody", "{\"password\":\"x\"}").statusCode());
+			assertEquals(204, send("DELETE", "/api/users/bob", "").statusCode());
+			Response last = send("DELETE", "/api/users/admin", "");
+			assertEquals(422, last.statusCode(), "the last administrator stays");
+			assertTrue(JSON.readTree(last.body()).get("message").asText().contains("last administrator"));
+			assertFalse(Files.readString(java.nio.file.Path.of(file.getAbsolutePath())).contains("new-pw"), "no password is kept as typed");
+		} finally {
+			manager.setUserRegistry(null);
+			registry.close();
+		}
+	}
+
+	@Test
+	void aProcessWhoseUsersCantBeChangedSaysSo() throws Exception {
+		assertFalse(JSON.readTree(get("/api/manager").body()).get("usersChangeable").asBoolean());
+		assertEquals(409, get("/api/users").statusCode());
+		assertEquals(409, send("POST", "/api/users", "{\"name\":\"bob\",\"password\":\"x\"}").statusCode());
 	}
 }

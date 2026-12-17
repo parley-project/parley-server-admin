@@ -41,7 +41,7 @@
 		$('flash').hidden = !text;
 	}
 	function show(name) {
-		['home', 'wizard', 'setup', 'groupPage'].forEach(function (s) { $(s).hidden = s !== name; });
+		['home', 'wizard', 'setup', 'groupPage', 'dataStorePage', 'usersPage'].forEach(function (s) { $(s).hidden = s !== name; });
 	}
 	function labelOf(kind) {
 		var found = servers.filter(function (s) { return s.id === kind; })[0];
@@ -58,22 +58,35 @@
 	// ---------------------------------------------------------------- the process that runs the servers
 
 	var signedIn = false;
+	var firstAdministrator = false; // the process has no administrator: the form makes the first one
+	var dataStoreChosen = false;
+	var usersChangeable = false;
+	var suggestedDataStore = '';
 
 	// shows who is signed in to the process, or why not; true when the servers can be used
 	function refreshManager() {
 		return api('GET', 'manager').then(function (r) {
 			signedIn = !!(r.data && r.data.signedIn);
+			firstAdministrator = !signedIn && !!(r.data && r.data.firstAdministrator);
+			dataStoreChosen = signedIn && !!(r.data && r.data.dataStoreChosen);
+			usersChangeable = signedIn && !!(r.data && r.data.usersChangeable);
+			suggestedDataStore = (r.data && r.data.suggestedDataStore) || '';
 			$('manager').hidden = false;
 			$('signinForm').hidden = signedIn;
 			$('signedIn').hidden = !signedIn;
+			$('password2Row').hidden = !firstAdministrator;
+			$('password').autocomplete = firstAdministrator ? 'new-password' : 'current-password';
+			$('usersLink').hidden = !usersChangeable;
 			$('managerNote').textContent = signedIn
 				? 'Signed in to the process that runs the servers.'
-				: (r.data && r.data.message) || 'The process that runs the servers could not be asked.';
+				: firstAdministrator
+					? 'There is no administrator yet. Choose the name and password of the first one: you are signed in as soon as it is made.'
+					: (r.data && r.data.message) || 'The process that runs the servers could not be asked.';
 			if (r.data && r.data.status === 503) {
 				// nothing to sign in to until it answers: the button tries again
 				$('signin').textContent = 'Try again';
 			} else {
-				$('signin').textContent = 'Sign in';
+				$('signin').textContent = firstAdministrator ? 'Make the administrator' : 'Sign in';
 			}
 			return signedIn;
 		});
@@ -89,14 +102,26 @@
 
 	function signIn() {
 		problem('');
-		api('POST', 'manager/signin', { user: $('user').value, password: $('password').value }).then(function (r) {
+		if (firstAdministrator) {
+			if (!$('user').value.trim() || !$('password').value) {
+				problem('The first administrator needs a name and a password.');
+				return;
+			}
+			if ($('password').value !== $('password2').value) {
+				problem('The two passwords are not the same.');
+				return;
+			}
+		}
+		var path = firstAdministrator ? 'manager/first-administrator' : 'manager/signin';
+		api('POST', path, { user: $('user').value, password: $('password').value }).then(function (r) {
 			$('password').value = '';
+			$('password2').value = '';
 			if (r.status !== 200) {
 				return refreshManager().then(function () {
 					$('managerNote').textContent = (r.data && r.data.message) || ('The server answered ' + r.status);
 				});
 			}
-			return refreshManager().then(loadServers).then(route);
+			return refreshManager().then(function (ok) { return ok && dataStoreChosen ? loadServers() : null; }).then(route);
 		}).catch(function (e) { problem('Signing in failed: ' + e.message); });
 	}
 
@@ -937,13 +962,122 @@
 		}).catch(function (e) { problem('The group could not be made: ' + e.message); });
 	}
 
+	// ---------------------------------------------------------------- where what is installed is kept
+
+	function dataStorePage() {
+		show('dataStorePage');
+		$('dataStoreProblem').hidden = true;
+		if (!$('dataStoreUrl').value) { $('dataStoreUrl').value = suggestedDataStore; }
+	}
+
+	function saveDataStore() {
+		var box = $('dataStoreProblem');
+		box.hidden = true;
+		api('POST', 'manager/data-store', { url: $('dataStoreUrl').value, secret: $('dataStoreSecret').value }).then(function (r) {
+			$('dataStoreSecret').value = '';
+			if (r.status !== 200) {
+				var list = (r.data && r.data.problems) || [];
+				box.textContent = list.length ? list[0].message : (r.data && r.data.message) || ('The server answered ' + r.status);
+				box.hidden = false;
+				return null;
+			}
+			dataStoreChosen = true;
+			return loadServers().then(function () { location.hash = '#/'; route(); });
+		}).catch(function (e) { box.textContent = 'The data store could not be set: ' + e.message; box.hidden = false; });
+	}
+
+	// ---------------------------------------------------------------- users of the process
+
+	function usersProblem(text) {
+		$('usersProblem').textContent = text || '';
+		$('usersProblem').hidden = !text;
+	}
+
+	function usersPage() {
+		show('usersPage');
+		usersProblem('');
+		$('changePasswordBox').hidden = true;
+		changing = null;
+		var box = $('users');
+		box.textContent = '';
+		api('GET', 'users').then(function (r) {
+			if (r.status !== 200) { throw new Error((r.data && r.data.message) || ('The server answered ' + r.status)); }
+			var table = make('table', null, 'list');
+			var head = make('tr');
+			['Name', 'Role', ''].forEach(function (h) { head.appendChild(make('th', h)); });
+			table.appendChild(head);
+			r.data.users.forEach(function (u) {
+				var row = make('tr');
+				row.appendChild(make('td', u.name));
+				row.appendChild(make('td', !u.enabled ? 'Turned off' : u.administrator ? 'Administrator' : 'User'));
+				var cell = make('td');
+				var change = make('button', 'New password');
+				change.type = 'button';
+				change.addEventListener('click', function () { changeUserPassword(u.name); });
+				var remove = make('button', 'Remove', 'danger');
+				remove.type = 'button';
+				remove.addEventListener('click', function () { removeUser(u.name); });
+				cell.appendChild(change);
+				cell.appendChild(remove);
+				row.appendChild(cell);
+				table.appendChild(row);
+			});
+			box.appendChild(table);
+		}).catch(function (e) { usersProblem('The users could not be read: ' + e.message); });
+	}
+
+	function addUser() {
+		usersProblem('');
+		api('POST', 'users', { name: $('newUser').value, password: $('newUserPassword').value,
+			administrator: $('newUserAdministrator').checked }).then(function (r) {
+			$('newUserPassword').value = '';
+			if (r.status !== 201) { throw new Error((r.data && r.data.message) || ('The server answered ' + r.status)); }
+			$('newUser').value = '';
+			usersPage();
+		}).catch(function (e) { usersProblem('The user could not be added: ' + e.message); });
+	}
+
+	var changing = null; // the user whose password is being changed
+
+	function changeUserPassword(name) {
+		changing = name;
+		$('changePasswordTitle').textContent = 'A new password for ' + name;
+		$('changePassword').value = '';
+		$('changePasswordBox').hidden = false;
+		$('changePassword').focus();
+	}
+
+	function saveChangePassword() {
+		var name = changing;
+		var password = $('changePassword').value;
+		if (!name || !password) { usersProblem('A new password is needed.'); return; }
+		usersProblem('');
+		api('PUT', 'users/' + encodeURIComponent(name), { password: password }).then(function (r) {
+			$('changePassword').value = '';
+			if (r.status !== 200) { throw new Error((r.data && r.data.message) || ('The server answered ' + r.status)); }
+			$('changePasswordBox').hidden = true;
+			changing = null;
+			flash('The password of ' + name + ' was changed.');
+		}).catch(function (e) { usersProblem('The password could not be changed: ' + e.message); });
+	}
+
+	function removeUser(name) {
+		if (!window.confirm('Remove the user ' + name + '?')) { return; }
+		api('DELETE', 'users/' + encodeURIComponent(name)).then(function (r) {
+			if (r.status !== 204) { throw new Error((r.data && r.data.message) || ('The server answered ' + r.status)); }
+			usersPage();
+		}).catch(function (e) { usersProblem('The user could not be removed: ' + e.message); });
+	}
+
 	// ---------------------------------------------------------------- pages
 
 	function route() {
 		var flashed = !$('flash').hidden;
 		problem('');
 		var parts = location.hash.replace(/^#\/?/, '').split('/');
-		if (parts[0] === 'install') { flash(''); install(); }
+		if (signedIn && !dataStoreChosen) { flash(''); dataStorePage(); }
+		else if (parts[0] === 'users' && usersChangeable) { flash(''); usersPage(); }
+		else if (parts[0] === 'install') { flash(''); install(); }
 		else if (parts[0] === 'group' && parts[1]) { flash(''); group(decodeURIComponent(parts[1])); }
 		else if (parts[0] === 'setup' && parts[1]) { if (!flashed) { flash(''); } setup(decodeURIComponent(parts[1])); }
 		else { flash(''); home(); }
@@ -963,7 +1097,12 @@
 	$('turn').addEventListener('click', function () { control(current && current.state && current.state.on === false ? 'on' : 'off'); });
 	$('signin').addEventListener('click', signIn);
 	$('signout').addEventListener('click', signOut);
-	$('password').addEventListener('keydown', function (e) { if (e.key === 'Enter') { signIn(); } });
+	$('saveDataStore').addEventListener('click', saveDataStore);
+	$('addUser').addEventListener('click', addUser);
+	$('saveChangePassword').addEventListener('click', saveChangePassword);
+	$('cancelChangePassword').addEventListener('click', function () { $('changePasswordBox').hidden = true; changing = null; });
+	$('password').addEventListener('keydown', function (e) { if (e.key === 'Enter' && !firstAdministrator) { signIn(); } });
+	$('password2').addEventListener('keydown', function (e) { if (e.key === 'Enter') { signIn(); } });
 	$('saveGroup').addEventListener('click', saveGroup);
 	$('deleteSetup').addEventListener('click', deleteSetup);
 	$('deleteGroup').addEventListener('click', deleteGroup);
@@ -985,7 +1124,7 @@
 		$('look').appendChild(ParleyLook.button());
 	});
 
-	refreshManager().then(function (ok) { return ok ? loadServers() : null; }).then(route).catch(function (e) {
+	refreshManager().then(function (ok) { return ok && dataStoreChosen ? loadServers() : null; }).then(route).catch(function (e) {
 		$('server').textContent = '';
 		$('server').appendChild(new Option('Unavailable', ''));
 		problem('The list of servers could not be read: ' + e.message);

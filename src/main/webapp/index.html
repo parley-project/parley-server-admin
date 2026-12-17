@@ -27,12 +27,59 @@
 			<input id="user" type="text" autocomplete="username">
 			<label for="password">Password</label>
 			<input id="password" type="password" autocomplete="current-password">
+			<div id="password2Row" hidden>
+				<label for="password2">Password again</label>
+				<input id="password2" type="password" autocomplete="new-password">
+			</div>
 			<p class="actions">
 				<button id="signin" type="button">Sign in</button>
 			</p>
 		</div>
 		<p id="signedIn" class="actions" hidden>
 			<button id="signout" type="button">Sign out</button>
+		</p>
+	</section>
+
+	<!-- where the admin keeps what is installed: asked once, of someone who has signed in -->
+	<section id="dataStorePage" class="card" hidden>
+		<h2>Where should what is installed be kept?</h2>
+		<p class="note">The admin keeps the servers you install, their groups and their settings in one place, called the data store. It can be a folder on this machine, or any place Parley can reach, written as a <code>filesource:</code> address. Only this choice and, if the place needs a secret, the secret are kept on this machine's disk.</p>
+		<label for="dataStoreUrl">Data store</label>
+		<input id="dataStoreUrl" type="text" autocomplete="off">
+		<p class="note">A folder, such as the one suggested, or a <code>filesource:</code> address.</p>
+		<label for="dataStoreSecret">Secret, if the address needs one (a password, say)</label>
+		<input id="dataStoreSecret" type="password" autocomplete="off">
+		<p class="note">It is kept in a file only you can read, and the address points to that file. A secret goes with a <code>filesource:</code> address.</p>
+		<p id="dataStoreProblem" class="problem" hidden></p>
+		<p class="actions">
+			<button id="saveDataStore" type="button">Use this place</button>
+		</p>
+	</section>
+
+	<!-- the users of the process that runs the servers -->
+	<section id="usersPage" class="card" hidden>
+		<h2>Users</h2>
+		<p class="note">These can sign in to this page. An administrator can manage the servers; a user who is not one cannot sign in here.</p>
+		<div id="users"></div>
+		<div id="changePasswordBox" hidden>
+			<h2 id="changePasswordTitle"></h2>
+			<label for="changePassword">New password</label>
+			<input id="changePassword" type="password" autocomplete="new-password">
+			<p class="actions">
+				<button id="saveChangePassword" type="button">Change the password</button>
+				<button id="cancelChangePassword" type="button">Cancel</button>
+			</p>
+		</div>
+		<h2>Add a user</h2>
+		<label for="newUser">Name</label>
+		<input id="newUser" type="text" autocomplete="off">
+		<label for="newUserPassword">Password</label>
+		<input id="newUserPassword" type="password" autocomplete="new-password">
+		<label class="check"><input id="newUserAdministrator" type="checkbox" checked> An administrator</label>
+		<p id="usersProblem" class="problem" hidden></p>
+		<p class="actions">
+			<button id="addUser" type="button">Add the user</button>
+			<a class="cancel" href="#/">Back to the list</a>
 		</p>
 	</section>
 
@@ -48,6 +95,7 @@
 			<input id="newGroup" type="text" autocomplete="off" placeholder="Name of a new group" aria-label="Name of a new group">
 			<button id="addGroup" type="button">Add a group</button>
 		</p>
+		<p class="actions" id="usersLink" hidden><a href="#/users">Users</a></p>
 		<p id="location" class="note"></p>
 	</section>
 

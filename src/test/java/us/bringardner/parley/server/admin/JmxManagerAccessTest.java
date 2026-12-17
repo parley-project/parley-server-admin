@@ -1,6 +1,7 @@
 package us.bringardner.parley.server.admin;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -63,6 +64,7 @@ class JmxManagerAccessTest {
 		registry = new FileUserRegistry();
 		registry.initialize(users);
 		manager = new ServerManager(dir.getChild("record"), List.of(new ServerManager.ServerType("SampleServer", "SampleServer", "", SampleServer::new)));
+		manager.setUserRegistry(registry);
 		try (ServerSocket s = new ServerSocket(0)) {
 			port = s.getLocalPort();
 		}
@@ -109,5 +111,65 @@ class JmxManagerAccessTest {
 		ManagerException e = assertThrows(ManagerException.class, () -> access.signIn(session, "admin", "secret-pw"));
 		assertEquals(503, e.getStatus());
 		assertTrue(e.getMessage().contains(String.valueOf(dead)), e.getMessage());
+	}
+
+	@Test
+	void theFirstAdministratorIsMadeOnceThroughTheAccess() throws Exception {
+		JmxManagerAccess access = new JmxManagerAccess(port);
+		assertFalse(access.needsFirstAdministrator(), "this process has an administrator");
+		assertEquals(401, assertThrows(ManagerException.class, () -> access.firstAdministrator(session, "mallory", "pw")).getStatus());
+
+		// a process of its own with no users at all
+		FileSource dir = FileSourceFactory.fileProxyFactory.createFileSource(tempDir.toString()).getChild("second");
+		dir.mkdirs();
+		FileSource users = dir.getChild("users.txt");
+		try (java.io.OutputStream out = users.getOutputStream()) {
+			out.write("# nobody yet\n".getBytes("UTF-8"));
+		}
+		FileUserRegistry empty = new FileUserRegistry();
+		empty.initialize(users);
+		ServerManager second = new ServerManager(dir.getChild("record"), List.of(new ServerManager.ServerType("SampleServer", "SampleServer", "", SampleServer::new)));
+		second.setUserRegistry(empty);
+		int port2;
+		try (ServerSocket s = new ServerSocket(0)) {
+			port2 = s.getLocalPort();
+		}
+		connection.close(); // the one MBean name is the first process's: it goes, so the second can use it
+		javax.management.MBeanServer mbs = java.lang.management.ManagementFactory.getPlatformMBeanServer();
+		javax.management.ObjectName name = new javax.management.ObjectName(ServerManagerMBean.OBJECT_NAME);
+		if (mbs.isRegistered(name)) {
+			mbs.unregisterMBean(name);
+		}
+		ServerManagerMain.Connection c2 = ServerManagerMain.open(second, port2, ServerManagerMain.authenticator(empty));
+		try {
+			JmxManagerAccess access2 = new JmxManagerAccess(port2);
+			assertTrue(access2.needsFirstAdministrator());
+			assertEquals(401, assertThrows(ManagerException.class, () -> access2.signIn(session, "alice", "pw-one")).getStatus());
+			access2.firstAdministrator(session, "alice", "pw-one");
+			ServerManagerMBean m = access2.manager(session);
+			assertEquals("alice", m.users().get(0).getName());
+			assertTrue(attributes.values().stream().noneMatch(v -> v instanceof String), "no password is kept in the session");
+			assertFalse(access2.needsFirstAdministrator());
+			assertEquals(401, assertThrows(ManagerException.class, () -> access2.firstAdministrator(session, "mallory", "pw-two")).getStatus());
+			access2.signOut(session);
+			access2.signIn(session, "alice", "pw-one");
+			access2.signOut(session);
+		} finally {
+			c2.close();
+			if (mbs.isRegistered(name)) {
+				mbs.unregisterMBean(name);
+			}
+			second.close();
+			empty.close();
+		}
+	}
+
+	@Test
+	void aProcessThatIsNotThereNeedsNoAdministrator() throws Exception {
+		int dead;
+		try (ServerSocket s = new ServerSocket(0)) {
+			dead = s.getLocalPort();
+		}
+		assertFalse(new JmxManagerAccess(dead).needsFirstAdministrator());
 	}
 }

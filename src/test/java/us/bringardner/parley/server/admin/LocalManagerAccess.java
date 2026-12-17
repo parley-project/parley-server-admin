@@ -36,6 +36,26 @@ public class LocalManagerAccess implements ManagerAccess {
 		signedIn = true;
 	}
 
+	/** true makes {@link #needsFirstAdministrator()} say so, until one is made */
+	volatile boolean noAdministrator;
+
+	@Override
+	public boolean needsFirstAdministrator() {
+		return noAdministrator;
+	}
+
+	@Override
+	public void firstAdministrator(HttpSession session, String user, String password) throws ManagerException {
+		if (!noAdministrator) {
+			throw new ManagerException(401, "Not let in");
+		}
+		if (user == null || user.trim().isEmpty() || password == null || password.isEmpty()) {
+			throw new ManagerException(401, "A user name and password are needed");
+		}
+		noAdministrator = false;
+		signedIn = true;
+	}
+
 	@Override
 	public void signOut(HttpSession session) {
 		signedIn = false;

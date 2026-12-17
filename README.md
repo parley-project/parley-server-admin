@@ -22,9 +22,35 @@ of the servers and starts the ones that are on when it starts. New settings of a
 restarted; nothing restarts a server by itself. Without the process, what is installed can still be listed, but nothing
 can be described, saved, started or deleted.
 
-What is installed is kept in a folder (the system property `parley.admin.folder`, or `.parley-server-admin` in the home
-folder of the user that runs Tomcat): `setups.txt` has one line, `uuid,kind,name`, for each, and `<uuid>.properties`
-holds the settings that differ from what the server would have anyway (its default, or its group's value). The line also names the group, and `groups.txt` has one line, `uuid,name`, for each group, with the shared settings in `<uuid>.properties`.
+What is installed is kept in the **data store**: a folder on any file system Parley reaches (a path or a `filesource:`
+address), holding `setups.txt` (one line, `uuid,kind,name,group`, for each) and `<uuid>.properties` (the settings that
+differ from what the server would have anyway: its default, or its group's value), and `groups.txt` (one line,
+`uuid,name`, for each group, with the shared settings in `<uuid>.properties`).
+
+### What the admin keeps on the disk it runs on
+
+At most two files, in one folder:
+
+1. **The settings file** names the data store (`dataStore=...`). It is `.parley-server-admin/settings.properties` in the
+   home folder of the user that runs Tomcat, or the file the system property or context parameter `parley.admin.settings`
+   names (in Tomcat's context file for the application, which needs no restart).
+2. **The secret file** (`data-store.secret`, beside it), only when the data store's address needs a secret such as a
+   password. The address names it with Parley's credential reference, `...&password=@file:<path>`, and the file holds the
+   secret and nothing else. Both files are readable by their owner only.
+
+### First run
+
+Nothing is configured, and no one has to prepare the machine:
+
+1. The process that runs the servers starts with no administrator. The first person to open the page is asked to choose a
+   name and password for the first one (this works only from the machine the process runs on, and once: after that
+   the form is gone).
+2. With no settings file, the page asks where to keep what is installed. A folder on this machine is suggested; a
+   `filesource:` address with a secret works too. The page writes the settings file (and the secret file), makes the
+   folder, and opens it. The data store is chosen once: to use another, change the settings file and restart; what is
+   installed is not moved.
+3. The **Users** page adds, changes and removes the users of the process (an administrator can manage the servers). The
+   last administrator can't be removed.
 
 - Java 11 or later, Tomcat 10.1 or later (Jakarta Servlet 6.0)
 - Apache License 2.0
