@@ -55,7 +55,6 @@ class WebAppTest {
 		}
 		manager = new ServerManager(base.getChild("manager-" + System.nanoTime()), List.of(
 				new ServerManager.ServerType("SampleServer", "SampleServer", "", SampleServer::new),
-				new ServerManager.ServerType("DataSampleServer", "DataSampleServer", "", DataSampleServer::new),
 				new ServerManager.ServerType("IrcServer", "IrcServer", "", IrcServer::new)));
 		access = new LocalManagerAccess(manager);
 		server.getContext().getServletContext().setAttribute(ManagerAccess.ATTRIBUTE, access);
@@ -447,7 +446,7 @@ class WebAppTest {
 		for (JsonNode t : servers) {
 			ids.add(t.get("id").asText());
 		}
-		assertEquals(java.util.Set.of("SampleServer", "DataSampleServer", "IrcServer"), ids);
+		assertEquals(java.util.Set.of("SampleServer", "IrcServer"), ids);
 		// a type the process does not have is not known to the admin, whatever is on its class path
 		assertEquals(404, get("/api/servers/MqttServer").statusCode());
 	}
@@ -537,9 +536,10 @@ class WebAppTest {
 		String group = idOf(send("POST", "/api/groups", "{\"name\":\"Suite\"}"));
 		String a = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{}}"));
 		String key = settingEnding(".port").get("key").asText();
-		assertEquals(java.util.Map.of(), manager.settings(a));
+		String data = keyOf("SampleServer", ".dataStore");
+		assertEquals(java.util.Map.of(data, manager.dataFolder(a)), manager.settings(a), "only the data store the process gives");
 		assertEquals(200, send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"port\":\"7010\"}}").statusCode());
-		assertEquals(java.util.Map.of(key, "7010"), manager.settings(a), "the member has the group's value merged in");
+		assertEquals(java.util.Map.of(key, "7010", data, manager.dataFolder(a)), manager.settings(a), "the member has the group's value merged in");
 		// what the process refuses is not saved: no value of the group is kept
 		manager.start(a);
 		Response bad = send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"port\":\"x\"}}");
@@ -559,9 +559,9 @@ class WebAppTest {
 	}
 
 	@Test
-	void aServerThatKeepsDataGetsTheProcessesFolderForItWhenThePersonGaveNone() throws Exception {
-		String data = keyOf("DataSampleServer", ".dataStore");
-		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"DataSampleServer\",\"name\":\"keeps\",\"settings\":{}}"));
+	void aServerGetsTheProcessesFolderAsItsDataStoreForItWhenThePersonGaveNone() throws Exception {
+		String data = keyOf("SampleServer", ".dataStore");
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"keeps\",\"settings\":{}}"));
 		assertEquals(manager.dataFolder(id), manager.settings(id).get(data), "the process's folder is plugged in");
 		// the admin keeps only what the person gave
 		SetupStore store = (SetupStore) server.getContext().getServletContext().getAttribute(SetupStore.ATTRIBUTE);
@@ -574,9 +574,9 @@ class WebAppTest {
 
 	@Test
 	void aDataStoreThePersonGaveIsNotReplaced() throws Exception {
-		String data = keyOf("DataSampleServer", ".dataStore");
+		String data = keyOf("SampleServer", ".dataStore");
 		java.io.File mine = java.nio.file.Files.createTempDirectory(new java.io.File(base.getAbsolutePath()).toPath(), "mine").toFile();
-		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"DataSampleServer\",\"name\":\"mine\",\"settings\":{\""
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"mine\",\"settings\":{\""
 				+ data + "\":\"" + mine.getAbsolutePath().replace("\\", "\\\\") + "\"}}"));
 		assertEquals(mine.getAbsolutePath(), manager.settings(id).get(data));
 		assertEquals(200, send("POST", "/api/setups/" + id + "/start", "").statusCode());
@@ -585,19 +585,13 @@ class WebAppTest {
 	}
 
 	@Test
-	void aServerWithNoDataStoreSettingIsNotGivenOne() throws Exception {
-		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"plain\",\"settings\":{}}"));
-		assertTrue(manager.settings(id).keySet().stream().noneMatch(k -> k.endsWith(".dataStore")), manager.settings(id).toString());
-	}
-
-	@Test
 	void aServerThePersonSavedBeforeItHadADataStoreGetsOneWhenItStarts() throws Exception {
 		// the process has the set-up as the admin first sent it, with no data store
-		String data = keyOf("DataSampleServer", ".dataStore");
-		String port = keyOf("DataSampleServer", ".port");
+		String data = keyOf("SampleServer", ".dataStore");
+		String port = keyOf("SampleServer", ".port");
 		SetupStore store = (SetupStore) server.getContext().getServletContext().getAttribute(SetupStore.ATTRIBUTE);
-		Setup old = store.create("DataSampleServer", "old", java.util.Map.of());
-		manager.create(old.getId(), "DataSampleServer", "old", java.util.Map.of(port, "0"));
+		Setup old = store.create("SampleServer", "old", java.util.Map.of());
+		manager.create(old.getId(), "SampleServer", "old", java.util.Map.of(port, "0"));
 		assertFalse(manager.settings(old.getId()).containsKey(data));
 		Response started = send("POST", "/api/setups/" + old.getId() + "/start", "");
 		assertEquals(200, started.statusCode(), started.body());
