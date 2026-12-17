@@ -79,7 +79,7 @@
 			$('manager').hidden = false;
 			// a value that whoever deployed this page must give is missing: nothing can be done until it is, so there is no sign in
 			$('signinForm').hidden = signedIn || !!d.notSetUp;
-			$('signedIn').hidden = !signedIn;
+			$('signout').hidden = !signedIn;
 			var differences = signedIn && d.differences ? d.differences : [];
 			var list = $('managerDifferences');
 			list.textContent = '';
