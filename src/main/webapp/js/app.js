@@ -80,6 +80,8 @@
 			// a value that whoever deployed this page must give is missing: nothing can be done until it is, so there is no sign in
 			$('signinForm').hidden = signedIn || !!d.notSetUp;
 			$('signout').hidden = !signedIn;
+			// the pages and the links to them are for someone who is signed in
+			document.querySelector('.nav').hidden = !signedIn;
 			var differences = signedIn && d.differences ? d.differences : [];
 			var list = $('managerDifferences');
 			list.textContent = '';
@@ -975,6 +977,12 @@
 	function route() {
 		var flashed = !$('flash').hidden;
 		problem('');
+		if (!signedIn) {
+			// nothing to see until someone is signed in
+			flash('');
+			show('');
+			return;
+		}
 		var parts = location.hash.replace(/^#\/?/, '').split('/');
 		if (parts[0] === 'install') { flash(''); install(); }
 		else if (parts[0] === 'group' && parts[1]) { flash(''); group(decodeURIComponent(parts[1])); }
@@ -1012,6 +1020,7 @@
 		select.appendChild(new Option(servers.length ? 'Select a server…' : 'No servers are available', ''));
 		servers.forEach(function (s) { select.appendChild(new Option(s.label, s.id)); });
 		select.disabled = servers.length === 0;
+		$('description').textContent = servers.length ? '' : 'The process that runs the servers found no type of server. Its class path needs the jar or project of each server it should offer (for example parley-irc), and it is started again after that.';
 	}
 
 	// the theme: swing-widgets' themes, as in Parley Mail Admin (the colors are in app.css)

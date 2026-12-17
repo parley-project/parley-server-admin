@@ -5,6 +5,7 @@
 ### Changed (2026-12-17: the look of Parley Mail Admin)
 
 - **The page has the look of Parley Mail Admin**: swing-widgets' themes (Gold, Dark, Light, Copper, Sage, Ocean, Slate, Plum; the choice is kept by the browser), a side with the logo and the links to what is installed and to installing a server, a top bar with the title, the theme and Sign out, panels with a header bar and gradient buttons. The page's own `css/app.css` carries it; `parley-look/look.css` and `look.js` (and their Look and feel dialog) are no longer used here. The pages, their order and the names of their links are the same.
+- **Nothing but the sign in is shown until someone is signed in** (the pages and the links to them were visible before), and an empty list of types of server says why: the process that runs the servers found none on its class path.
 
 ### Changed (2026-12-17: the application is deployed with a data store and a user registry, and does nothing without them)
 
