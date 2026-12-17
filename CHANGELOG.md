@@ -2,6 +2,10 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Changed (2026-12-17: the look of Parley Mail Admin)
+
+- **The page has the look of Parley Mail Admin**: swing-widgets' themes (Gold, Dark, Light, Copper, Sage, Ocean, Slate, Plum; the choice is kept by the browser), a side with the logo and the links to what is installed and to installing a server, a top bar with the title and the theme, panels with a header bar and gradient buttons. The page's own `css/app.css` carries it; `parley-look/look.css` and `look.js` (and their Look and feel dialog) are no longer used here. The pages, their order and the names of their links are the same.
+
 ### Changed (2026-12-17: the application is deployed with a data store and a user registry, and does nothing without them)
 
 - **Whoever deploys the application gives it two things**, as context parameters in the application's context file outside the war (or system properties): `parley.admin.dataStore` (the data store, a path or a `filesource:` address) and `parley.iam.registry` with the registry's own settings (`parley.iam.registry.file`, a database's URL and password, ...). Nothing else is needed, and the application keeps no file of its own: **no settings file, no secret file, no first-run pages**.

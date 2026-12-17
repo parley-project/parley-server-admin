@@ -250,10 +250,11 @@ class WebAppTest {
 	void thePageHasTheLookAndOneDropDown() throws Exception {
 		Response page = get("/");
 		assertEquals(200, page.statusCode());
-		assertTrue(page.body().contains("parley-look/look.css"));
-		assertTrue(page.body().contains("parley-look/look.js"));
-		assertEquals(1, page.body().split("<select", -1).length - 1, "one drop down: the server to install");
+		assertTrue(page.body().contains("css/app.css"));
+		assertFalse(page.body().contains("parley-look"), "the look is the one of Parley Mail Admin, in css/app.css");
+		assertEquals(2, page.body().split("<select", -1).length - 1, "two drop downs: the theme and the server to install");
 		assertTrue(page.body().contains("id=\"server\""));
+		assertTrue(page.body().contains("id=\"theme\""));
 		// the users, the user registry and the data store are not this page's to change
 		assertFalse(page.body().contains("registryType"));
 		assertFalse(page.body().contains("usersPage"));
@@ -262,8 +263,7 @@ class WebAppTest {
 
 	@Test
 	void theLookAndTheLogoAreServed() throws Exception {
-		assertEquals(200, get("/parley-look/look.css").statusCode());
-		assertEquals(200, get("/parley-look/look.js").statusCode());
+		assertEquals(200, get("/css/app.css").statusCode());
 		assertEquals(200, get("/brand/parley-icon-48.png").statusCode());
 		assertEquals(404, get("/brand/not-a-brand-file.png").statusCode());
 	}

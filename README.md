@@ -4,7 +4,7 @@ A web application that installs, configures and runs Parley servers of any kind 
 protocol: a server describes itself and the application does the rest. It is meant to replace
 [parley-mail-admin](../parley-mail-admin), which has each server's details built in.
 
-Where it stands: the page has the Parley look (parley-brand's `/parley-look/` files). It lists what is installed,
+Where it stands: the page has the look of Parley Mail Admin (swing-widgets' themes, a side with the logo and links, a top bar with the theme). It lists what is installed,
 walks the administrator through installing a server (pick it, name it, set its settings, review), and shows the settings
 of an installed server to look at and change, with its state and Start, Stop, Restart and Turn on / Turn off.
 

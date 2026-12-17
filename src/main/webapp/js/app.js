@@ -42,6 +42,11 @@
 	}
 	function show(name) {
 		['home', 'wizard', 'setup', 'groupPage'].forEach(function (s) { $(s).hidden = s !== name; });
+		// the side's link for the page on view
+		var links = document.querySelectorAll('.nav a');
+		for (var i = 0; i < links.length; i++) {
+			links[i].classList.toggle('active', (name === 'wizard') === (links[i].getAttribute('href') === '#/install'));
+		}
 	}
 	function labelOf(kind) {
 		var found = servers.filter(function (s) { return s.id === kind; })[0];
@@ -1009,10 +1014,29 @@
 		select.disabled = servers.length === 0;
 	}
 
-	// the look and feel dialog button, in the title bar
-	ParleyLook.init({ settings: [] }).then(function () {
-		$('look').appendChild(ParleyLook.button());
-	});
+	// the theme: swing-widgets' themes, as in Parley Mail Admin (the colors are in app.css)
+	var THEMES = ['Gold', 'Dark', 'Light', 'Copper', 'Sage', 'Ocean', 'Slate', 'Plum'];
+	var THEME_KEY = 'parley.server.admin.theme';
+
+	function savedTheme() {
+		try {
+			var t = localStorage.getItem(THEME_KEY);
+			return THEMES.indexOf(t) >= 0 ? t : 'Gold';
+		} catch (e) {
+			return 'Gold';
+		}
+	}
+
+	function applyTheme(name) {
+		document.documentElement.setAttribute('data-theme', name.toLowerCase());
+		try { localStorage.setItem(THEME_KEY, name); } catch (e) { /* this browser keeps none */ }
+	}
+
+	var themeSelect = $('theme');
+	THEMES.forEach(function (t) { themeSelect.appendChild(new Option(t, t)); });
+	themeSelect.value = savedTheme();
+	applyTheme(themeSelect.value);
+	themeSelect.addEventListener('change', function () { applyTheme(themeSelect.value); });
 
 	refreshManager().then(function (ok) { return ok ? loadServers() : null; }).then(route).catch(function (e) {
 		$('server').textContent = '';
