@@ -59,13 +59,13 @@ public class JmxManagerAccess implements ManagerAccess {
 		if (link instanceof Link) {
 			return ((Link) link).manager;
 		}
-		throw new ManagerException(401, "Sign in with a Parley account that has the parley-admin permission");
+		throw new ManagerException(401, "Sign in with a Parley account that has the admin permission");
 	}
 
 	@Override
 	public void signIn(HttpSession session, String user, String password) throws ManagerException {
 		connect(session, new String[] { user == null ? "" : user, password == null ? "" : password },
-				"That user and password are not accepted, or the user does not have the parley-admin permission");
+				"That user and password are not accepted, or the user does not have the admin permission");
 	}
 
 	@Override

@@ -39,7 +39,18 @@ public class AdminContextListener implements ServletContextListener {
 				if (named == null || named.trim().isEmpty()) {
 					named = System.getProperty(AdminSettings.SETTINGS_PROPERTY);
 				}
-				context.setAttribute(AdminSettings.ATTRIBUTE, AdminSettings.of(named));
+				AdminSettings settings = AdminSettings.of(named);
+				// where a data store on this disk may be: a context parameter first, then the system property (folders
+				// separated as in a class path); only whoever installs the application can widen it
+				String roots = context.getInitParameter(AdminSettings.ROOTS_PROPERTY);
+				if (roots == null || roots.trim().isEmpty()) {
+					roots = System.getProperty(AdminSettings.ROOTS_PROPERTY);
+				}
+				if (roots != null && !roots.trim().isEmpty()) {
+					settings.setPermittedRoots(java.util.Arrays.asList(roots.split(java.io.File.pathSeparator)));
+				}
+				settings.setForbiddenFolder(context.getRealPath("/"));
+				context.setAttribute(AdminSettings.ATTRIBUTE, settings);
 			} catch (IOException e) {
 				throw new IllegalStateException("The settings file can't be reached: " + e, e);
 			}

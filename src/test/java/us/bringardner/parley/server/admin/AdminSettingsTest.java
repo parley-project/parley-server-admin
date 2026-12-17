@@ -27,7 +27,9 @@ class AdminSettingsTest {
 
 	private AdminSettings settings() throws IOException {
 		FileSource folder = FileSourceFactory.fileProxyFactory.createFileSource(tempDir.toString());
-		return new AdminSettings(folder.getChild("admin").getChild(AdminSettings.FILE_NAME));
+		AdminSettings s = new AdminSettings(folder.getChild("admin").getChild(AdminSettings.FILE_NAME));
+		s.setPermittedRoots(java.util.List.of(tempDir.toString()));
+		return s;
 	}
 
 	private static boolean ownerOnly(Path file) throws IOException {
@@ -100,5 +102,53 @@ class AdminSettingsTest {
 		assertFalse(s.isConfigured());
 		assertFalse(Files.exists(tempDir.resolve("admin").resolve(AdminSettings.SECRET_FILE_NAME)), "the secret file was taken away again");
 		assertFalse(Files.exists(tempDir.resolve("admin").resolve(AdminSettings.FILE_NAME)));
+	}
+
+	@Test
+	void aPlaceOnThisDiskMustBeInsideAPermittedFolder() throws Exception {
+		AdminSettings s = settings();
+		assertThrows(IllegalArgumentException.class, () -> s.configure("/etc/not-here", null));
+		assertThrows(IllegalArgumentException.class, () -> s.configure(tempDir.resolve("a").resolve("..").resolve("..").resolve("elsewhere").toString(), null),
+				"a .. can't take it out");
+		assertFalse(s.isConfigured());
+		// a link can't take it out either
+		Path outside = Files.createTempDirectory("outside");
+		try {
+			Files.createSymbolicLink(tempDir.resolve("link"), outside);
+			assertThrows(IllegalArgumentException.class, () -> s.configure(tempDir.resolve("link").resolve("store").toString(), null));
+		} finally {
+			Files.deleteIfExists(tempDir.resolve("link"));
+			Files.deleteIfExists(outside);
+		}
+		// the application's own folder is never allowed, nor one that holds it
+		s.setForbiddenFolder(tempDir.resolve("war").toString());
+		assertThrows(IllegalArgumentException.class, () -> s.configure(tempDir.resolve("war").resolve("data").toString(), null));
+		assertThrows(IllegalArgumentException.class, () -> s.configure(tempDir.toString(), null));
+		s.configure(tempDir.resolve("fine").toString(), null);
+		assertTrue(s.isConfigured());
+	}
+
+	@Test
+	void anotherDataStoreGetsACopyAndTheOldOneIsLeftAlone() throws Exception {
+		AdminSettings s = settings();
+		Path one = tempDir.resolve("one");
+		s.configure(one.toString(), null);
+		Files.createDirectories(one.resolve("sub"));
+		Files.writeString(one.resolve("setups.txt"), "x");
+		Files.writeString(one.resolve("sub").resolve("deep.txt"), "y");
+		Path two = tempDir.resolve("two");
+		assertEquals(2, s.change(two.toString(), null));
+		assertEquals(two.toString(), s.getDataStore());
+		assertEquals("y", Files.readString(two.resolve("sub").resolve("deep.txt")));
+		assertTrue(Files.exists(one.resolve("setups.txt")), "the old place is as it was");
+		// not into one that has something in it, not into itself, not into or around the old one
+		Files.writeString(tempDir.resolve("busy-file"), "z");
+		Path busy = tempDir.resolve("busy");
+		Files.createDirectories(busy);
+		Files.writeString(busy.resolve("a"), "z");
+		assertThrows(IllegalArgumentException.class, () -> s.change(busy.toString(), null));
+		assertThrows(IllegalArgumentException.class, () -> s.change(two.toString(), null));
+		assertThrows(IllegalArgumentException.class, () -> s.change(two.resolve("inner").toString(), null));
+		assertEquals(two.toString(), s.getDataStore(), "nothing changed");
 	}
 }

@@ -21,7 +21,7 @@ public interface ManagerAccess {
 	ServerManagerMBean manager(HttpSession session) throws ManagerException;
 
 	/**
-	 * Sign in to the process with a Parley user account that holds the {@code parley-admin} permission. The password
+	 * Sign in to the process with a Parley user account that holds the {@code admin} permission. The password
 	 * is used for this one sign in and is not kept.
 	 *
 	 * @throws ManagerException 401 when the account is not accepted, 503 when the process can't be reached

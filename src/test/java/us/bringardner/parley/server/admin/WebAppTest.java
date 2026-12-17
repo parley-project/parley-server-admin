@@ -243,8 +243,9 @@ class WebAppTest {
 		assertEquals(200, page.statusCode());
 		assertTrue(page.body().contains("parley-look/look.css"));
 		assertTrue(page.body().contains("parley-look/look.js"));
-		assertEquals(1, page.body().split("<select", -1).length - 1, "exactly one drop down, the one that picks the server to install");
+		assertEquals(2, page.body().split("<select", -1).length - 1, "two drop downs: the server to install, and the kind of user registry");
 		assertTrue(page.body().contains("id=\"server\""));
+		assertTrue(page.body().contains("id=\"registryType\""));
 	}
 
 	@Test
@@ -667,7 +668,12 @@ class WebAppTest {
 
 	/** an admin with nothing chosen yet, its settings file in a folder of its own */
 	private AdminSettings noDataStore() throws IOException {
-		AdminSettings s = new AdminSettings(base.getChild("admin-" + System.nanoTime()).getChild(settingsFileName()));
+		return noDataStore(base.getChild("admin-" + System.nanoTime()));
+	}
+
+	private AdminSettings noDataStore(FileSource folder) throws IOException {
+		AdminSettings s = new AdminSettings(folder.getChild(settingsFileName()));
+		s.setPermittedRoots(java.util.List.of(base.getAbsolutePath()));
 		server.getContext().getServletContext().setAttribute(AdminSettings.ATTRIBUTE, s);
 		server.getContext().getServletContext().removeAttribute(SetupStore.ATTRIBUTE);
 		return s;
@@ -713,7 +719,20 @@ class WebAppTest {
 		assertEquals(200, get("/api/setups").statusCode());
 		assertEquals(201, send("POST", "/api/groups", "{\"name\":\"G\"}").statusCode());
 		assertTrue(base.getChild(new java.io.File(where).getName()).getChild(SetupStore.GROUPS).exists(), "what is installed is kept in the data store");
-		assertEquals(409, send("POST", "/api/manager/data-store", "{\"url\":\"" + where + "-other\"}").statusCode(), "it is chosen once");
+
+		// changing it copies what is installed to the new place and leaves the old one alone
+		assertEquals(200, send("POST", "/api/manager/data-store", "{\"url\":\"" + where + "-other\"}").statusCode());
+		assertTrue(settings.getDataStore().endsWith("-other"));
+		assertTrue(base.getChild(new java.io.File(where).getName() + "-other").getChild(SetupStore.GROUPS).exists(), "copied");
+		assertTrue(base.getChild(new java.io.File(where).getName()).getChild(SetupStore.GROUPS).exists(), "the old one is as it was");
+		assertEquals(200, get("/api/setups").statusCode());
+		// only an administrator of the primary domain may; and a place outside the allowed folders is refused
+		access.primaryDomainAdministrator = false;
+		assertEquals(403, send("POST", "/api/manager/data-store", "{\"url\":\"" + where + "-third\"}").statusCode());
+		access.primaryDomainAdministrator = true;
+		Response outside = send("POST", "/api/manager/data-store", "{\"url\":\"/etc/parley-not-allowed\"}");
+		assertEquals(422, outside.statusCode());
+		assertTrue(outside.body().contains("not allowed"), outside.body());
 	}
 
 	@Test
@@ -739,7 +758,7 @@ class WebAppTest {
 		dir.mkdirs();
 		FileSource file = dir.getChild("users.txt");
 		try (java.io.OutputStream out = file.getOutputStream()) {
-			out.write("admin , secret-pw , parley-admin\n".getBytes(StandardCharsets.UTF_8));
+			out.write("admin , secret-pw , admin\n".getBytes(StandardCharsets.UTF_8));
 		}
 		us.bringardner.parley.net.server.FileUserRegistry registry = new us.bringardner.parley.net.server.FileUserRegistry();
 		registry.initialize(file);
@@ -776,5 +795,43 @@ class WebAppTest {
 		assertFalse(JSON.readTree(get("/api/manager").body()).get("usersChangeable").asBoolean());
 		assertEquals(409, get("/api/users").statusCode());
 		assertEquals(409, send("POST", "/api/users", "{\"name\":\"bob\",\"password\":\"x\"}").statusCode());
+	}
+
+	@Test
+	void theKindsOfUserRegistryAreListedDescribedAndChecked() throws Exception {
+		JsonNode types = JSON.readTree(get("/api/registries").body()).get("types");
+		String file = "us.bringardner.parley.net.server.FileUserRegistry";
+		boolean found = false;
+		for (JsonNode t : types) {
+			found |= t.get("id").asText().equals(file);
+		}
+		assertTrue(found, types.toString());
+		JsonNode settings = JSON.readTree(get("/api/registries/" + file).body()).get("settings");
+		assertEquals("parley.iam.registry.file", settings.get(0).get("key").asText());
+		assertTrue(settings.get(0).get("required").asBoolean());
+		assertEquals(404, get("/api/registries/no.such.Registry").statusCode());
+		String where = base.getChild("users-" + System.nanoTime()).getAbsolutePath().replace("\\", "/");
+		Response exists = send("POST", "/api/registries/" + file + "/exists", "{\"settings\":{\"parley.iam.registry.file\":\"" + where + "\"}}");
+		assertEquals(200, exists.statusCode());
+		assertFalse(JSON.readTree(exists.body()).get("exists").asBoolean());
+		// only an administrator of the primary domain makes one
+		access.primaryDomainAdministrator = false;
+		assertEquals(403, send("POST", "/api/registries/" + file + "/create",
+				"{\"settings\":{\"parley.iam.registry.file\":\"" + where + "\"},\"admin\":\"x@y.org\",\"password\":\"pw\"}").statusCode());
+		access.primaryDomainAdministrator = true;
+	}
+
+	@Test
+	void whoIsSignedInAndWhetherARegistryWasChosenIsSaid() throws Exception {
+		JsonNode status = JSON.readTree(get("/api/manager").body());
+		assertTrue(status.get("registryChosen").asBoolean());
+		assertEquals("alice@example.com", status.get("signedInAs").asText());
+		assertTrue(status.get("primaryDomainAdministrator").asBoolean());
+		access.registryChosen = false;
+		try {
+			assertFalse(JSON.readTree(get("/api/manager").body()).get("registryChosen").asBoolean());
+		} finally {
+			access.registryChosen = true;
+		}
 	}
 }

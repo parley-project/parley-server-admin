@@ -59,7 +59,7 @@ class JmxManagerAccessTest {
 		FileSource dir = FileSourceFactory.fileProxyFactory.createFileSource(tempDir.toString());
 		FileSource users = dir.getChild("users.txt");
 		try (java.io.OutputStream out = users.getOutputStream()) {
-			out.write("admin , secret-pw , parley-admin\nbob , bobs-pw , read\n".getBytes("UTF-8"));
+			out.write("admin , secret-pw , admin\nbob , bobs-pw , read\n".getBytes("UTF-8"));
 		}
 		registry = new FileUserRegistry();
 		registry.initialize(users);
@@ -89,7 +89,7 @@ class JmxManagerAccessTest {
 		assertEquals(401, assertThrows(ManagerException.class, () -> access.manager(session)).getStatus());
 		assertEquals(401, assertThrows(ManagerException.class, () -> access.signIn(session, "admin", "wrong")).getStatus());
 		assertEquals(401, assertThrows(ManagerException.class, () -> access.signIn(session, "bob", "bobs-pw")).getStatus(),
-				"a user without parley-admin");
+				"a user without admin");
 		assertEquals(401, assertThrows(ManagerException.class, () -> access.manager(session)).getStatus());
 
 		access.signIn(session, "admin", "secret-pw");
@@ -117,7 +117,7 @@ class JmxManagerAccessTest {
 	void theFirstAdministratorIsMadeOnceThroughTheAccess() throws Exception {
 		JmxManagerAccess access = new JmxManagerAccess(port);
 		assertFalse(access.needsFirstAdministrator(), "this process has an administrator");
-		assertEquals(401, assertThrows(ManagerException.class, () -> access.firstAdministrator(session, "mallory", "pw")).getStatus());
+		assertEquals(401, assertThrows(ManagerException.class, () -> access.firstAdministrator(session, "mallory@example.com", "pw")).getStatus());
 
 		// a process of its own with no users at all
 		FileSource dir = FileSourceFactory.fileProxyFactory.createFileSource(tempDir.toString()).getChild("second");
@@ -144,15 +144,15 @@ class JmxManagerAccessTest {
 		try {
 			JmxManagerAccess access2 = new JmxManagerAccess(port2);
 			assertTrue(access2.needsFirstAdministrator());
-			assertEquals(401, assertThrows(ManagerException.class, () -> access2.signIn(session, "alice", "pw-one")).getStatus());
-			access2.firstAdministrator(session, "alice", "pw-one");
+			assertEquals(401, assertThrows(ManagerException.class, () -> access2.signIn(session, "alice@example.com", "pw-one")).getStatus());
+			access2.firstAdministrator(session, "alice@example.com", "pw-one");
 			ServerManagerMBean m = access2.manager(session);
-			assertEquals("alice", m.users().get(0).getName());
+			assertEquals("alice@example.com", m.users().get(0).getName());
 			assertTrue(attributes.values().stream().noneMatch(v -> v instanceof String), "no password is kept in the session");
 			assertFalse(access2.needsFirstAdministrator());
-			assertEquals(401, assertThrows(ManagerException.class, () -> access2.firstAdministrator(session, "mallory", "pw-two")).getStatus());
+			assertEquals(401, assertThrows(ManagerException.class, () -> access2.firstAdministrator(session, "mallory@example.com", "pw-two")).getStatus());
 			access2.signOut(session);
-			access2.signIn(session, "alice", "pw-one");
+			access2.signIn(session, "alice@example.com", "pw-one");
 			access2.signOut(session);
 		} finally {
 			c2.close();

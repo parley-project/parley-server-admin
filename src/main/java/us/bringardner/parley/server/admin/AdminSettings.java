@@ -5,6 +5,13 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
 import java.util.Properties;
 
 import us.bringardner.parley.files.FileSource;
@@ -31,11 +38,17 @@ public class AdminSettings {
 	/** The system property (or context parameter) that names the settings file */
 	public static final String SETTINGS_PROPERTY = "parley.admin.settings";
 
+	/** The setting (context parameter or system property) that lists the folders a data store on this disk may be in, separated as in a class path */
+	public static final String ROOTS_PROPERTY = "parley.admin.dataRoots";
+
 	/** The settings file's name, in the {@code .parley-server-admin} folder in the home folder, when no other is named */
 	public static final String FILE_NAME = "settings.properties";
 
 	/** The secret file's name, beside the settings file */
 	public static final String SECRET_FILE_NAME = "data-store.secret";
+
+	/** the name the secret has while a data store is changed, so the old one can still be read; the two take turns */
+	public static final String SECOND_SECRET_FILE_NAME = "data-store-2.secret";
 
 	/** The setting that holds where the admin keeps what it knows */
 	public static final String DATA_STORE = "dataStore";
@@ -44,10 +57,96 @@ public class AdminSettings {
 	public static final String SECRET_SETTING = "password";
 
 	private final FileSource file;
+	/** where a data store on this machine's disk may be (null: only the folder of the settings file) */
+	private volatile List<Path> roots;
+	/** a folder a data store may not be in or hold: the application's own */
+	private volatile Path forbidden;
 
 	/** @param file the settings file; it need not exist */
 	public AdminSettings(FileSource file) {
 		this.file = file;
+	}
+
+	/**
+	 * Where a data store on this machine's own disk may be: only inside one of these folders. Whoever installs the
+	 * application sets them (a context parameter or a system property); the page can't widen them. A data store that is not
+	 * on this disk (a {@code filesource:} URL) is not limited. Without any, the only place is the folder of the settings file.
+	 */
+	public void setPermittedRoots(Collection<String> folders) {
+		List<Path> made = new ArrayList<>();
+		for (String f : folders) {
+			if (f != null && !f.trim().isEmpty()) {
+				made.add(real(Paths.get(f.trim())));
+			}
+		}
+		this.roots = made.isEmpty() ? null : made;
+	}
+
+	/** The application's own folder (where it is unpacked): a data store may not be in it, or hold it, since a new version would take it away. */
+	public void setForbiddenFolder(String folder) {
+		this.forbidden = folder == null || folder.trim().isEmpty() ? null : real(Paths.get(folder.trim()));
+	}
+
+	private List<Path> permitted() {
+		List<Path> r = roots;
+		if (r != null) {
+			return r;
+		}
+		try {
+			FileSource parent = file.getAbsoluteFile().getParentFile();
+			return parent == null ? List.of() : List.of(real(Paths.get(parent.getAbsolutePath())));
+		} catch (IOException e) {
+			return List.of();
+		}
+	}
+
+	/** the path with links and .. resolved, for a path that may not be there yet (what is there is resolved, the rest is added) */
+	private static Path real(Path given) {
+		Path p = given.toAbsolutePath().normalize();
+		Path rest = null;
+		Path existing = p;
+		while (existing != null && !Files.exists(existing)) {
+			rest = rest == null ? existing.getFileName() : existing.getFileName().resolve(rest);
+			existing = existing.getParent();
+		}
+		try {
+			Path base = existing == null ? p : existing.toRealPath();
+			return rest == null ? base : base.resolve(rest).normalize();
+		} catch (NoSuchFileException e) {
+			return p;
+		} catch (IOException e) {
+			return p;
+		}
+	}
+
+	/** @return true for a data store on this machine's disk: a path, not a {@code filesource:} URL */
+	public static boolean isLocalPath(String store) {
+		String s = store == null ? "" : store.trim();
+		return !s.startsWith("filesource:");
+	}
+
+	/**
+	 * A data store on this machine's disk must be inside a permitted folder, and not in (or hold) the application's own folder;
+	 * a link or {@code ..} can't take it out.
+	 *
+	 * @throws IllegalArgumentException when it is not allowed
+	 */
+	public void check(String store) {
+		if (!isLocalPath(store)) {
+			return;
+		}
+		Path path = real(Paths.get(store.trim()));
+		Path war = forbidden;
+		if (war != null && (path.startsWith(war) || war.startsWith(path))) {
+			throw new IllegalArgumentException("That is the application's own folder, which a new version would replace: choose another place");
+		}
+		for (Path root : permitted()) {
+			if (path.startsWith(root)) {
+				return;
+			}
+		}
+		throw new IllegalArgumentException("That place is not allowed. A data store on this machine must be inside " + permitted()
+				+ ". Whoever installed the application can allow others.");
 	}
 
 	/** @return the settings file the application is told of, else {@code .parley-server-admin/settings.properties} in the home folder of the user running it */
@@ -141,6 +240,7 @@ public class AdminSettings {
 			throw new IllegalArgumentException("Say where to keep what is installed");
 		}
 		String store = url.trim();
+		check(store);
 		boolean hasSecret = secret != null && !secret.isEmpty();
 		FileSource secretFile = null;
 		if (hasSecret) {
@@ -185,6 +285,116 @@ public class AdminSettings {
 	}
 
 	/** writes the text and lets only the owner read and change the file */
+	/**
+	 * Use another data store from now on: what is installed is copied to it, and the old one is left as it was. The new store
+	 * must be empty or not there. Like {@link #configure}, the secret it needs goes in a file beside the settings file; it has
+	 * the other of two names, so that the old store can still be read while it is copied, and the old secret file goes
+	 * afterwards.
+	 *
+	 * @return the number of files copied
+	 */
+	public synchronized int change(String url, String secret) throws IOException {
+		if (!isConfigured()) {
+			throw new IllegalStateException("The data store is not chosen yet");
+		}
+		if (url == null || url.trim().isEmpty()) {
+			throw new IllegalArgumentException("Say where to keep what is installed");
+		}
+		String store = url.trim();
+		check(store);
+		String old = getDataStore();
+		FileSource from = open();
+		boolean hasSecret = secret != null && !secret.isEmpty();
+		FileSource secretFile = null;
+		FileSource oldSecretFile = null;
+		FileSource parent = file.getParentFile();
+		if (old.contains(SECRET_SETTING + "=@file:")) {
+			String name = old.substring(old.indexOf(SECRET_SETTING + "=@file:") + (SECRET_SETTING + "=@file:").length());
+			int end = name.indexOf('&');
+			oldSecretFile = FileSource.of(end < 0 ? name : name.substring(0, end));
+		}
+		if (hasSecret) {
+			if (!store.startsWith("filesource:")) {
+				throw new IllegalArgumentException("A secret goes with a filesource: URL, which says what kind of file system it is");
+			}
+			if (store.contains(SECRET_SETTING + "=")) {
+				throw new IllegalArgumentException("The URL has a " + SECRET_SETTING + " already: leave the secret out, or the " + SECRET_SETTING + " out of the URL");
+			}
+			boolean first = oldSecretFile == null || !oldSecretFile.getName().equals(SECRET_FILE_NAME);
+			secretFile = parent.getChild(first ? SECRET_FILE_NAME : SECOND_SECRET_FILE_NAME);
+			store = store + (store.contains("?") ? "&" : "?") + SECRET_SETTING + "=@file:" + secretFile.getAbsolutePath();
+		}
+		if (store.equals(old)) {
+			throw new IllegalArgumentException("That is the data store in use");
+		}
+		boolean secretMade = false;
+		try {
+			if (hasSecret) {
+				write(secretFile, secret);
+				secretMade = true;
+			}
+			FileSource to = FileSource.of(store);
+			if (!to.exists() && !to.mkdirs()) {
+				throw new IOException("Can't make the data store folder " + FileSourceFactory.safe(store));
+			}
+			if (!to.isDirectory()) {
+				throw new IOException(FileSourceFactory.safe(store) + " is not a folder");
+			}
+			FileSource[] there = to.listFiles();
+			if (there != null && there.length > 0) {
+				throw new IllegalArgumentException("The new data store is not empty: choose an empty folder");
+			}
+			if (inside(from, to) || inside(to, from)) {
+				throw new IllegalArgumentException("The new data store can't be inside the old one, or hold it");
+			}
+			int copied = copy(from, to);
+			Properties p = new Properties();
+			p.setProperty(DATA_STORE, store);
+			java.io.StringWriter text = new java.io.StringWriter();
+			p.store(text, "Parley Server Admin: where it keeps what is installed");
+			write(file, text.toString());
+			secretMade = false;
+			if (oldSecretFile != null && (secretFile == null || !oldSecretFile.getAbsolutePath().equals(secretFile.getAbsolutePath()))
+					&& oldSecretFile.exists()) {
+				oldSecretFile.delete();
+			}
+			return copied;
+		} finally {
+			if (secretMade && secretFile.exists()) {
+				secretFile.delete();
+			}
+		}
+	}
+
+	private static boolean inside(FileSource folder, FileSource other) throws IOException {
+		String a = folder.getCanonicalPath();
+		String b = other.getCanonicalPath();
+		return a.equals(b) || a.startsWith(b.endsWith("/") ? b : b + "/");
+	}
+
+	private static int copy(FileSource from, FileSource to) throws IOException {
+		int count = 0;
+		FileSource[] children = from.listFiles();
+		if (children == null) {
+			return 0;
+		}
+		for (FileSource c : children) {
+			FileSource target = to.getChild(c.getName());
+			if (c.isDirectory()) {
+				if (!target.exists() && !target.mkdirs()) {
+					throw new IOException("Can't make " + target);
+				}
+				count += copy(c, target);
+			} else {
+				try (java.io.InputStream in = c.getInputStream(); OutputStream out = target.getOutputStream()) {
+					in.transferTo(out);
+				}
+				count++;
+			}
+		}
+		return count;
+	}
+
 	private static void write(FileSource f, String text) throws IOException {
 		if (!f.exists()) {
 			try (OutputStream out = f.getOutputStream()) {

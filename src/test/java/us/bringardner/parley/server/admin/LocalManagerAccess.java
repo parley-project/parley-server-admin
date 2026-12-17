@@ -7,11 +7,33 @@ import us.bringardner.parley.net.server.ServerManagerMBean;
 public class LocalManagerAccess implements ManagerAccess {
 
 	private final ServerManagerMBean manager;
+	/** what the process would say of the caller, which a call in this JVM has no sign in to tell */
+	volatile boolean primaryDomainAdministrator = true;
+	/** false: the process still uses the registry it made for itself, so the first run asks which to use */
+	volatile boolean registryChosen = true;
+	private final ServerManagerMBean seen;
 	volatile boolean gone;
 	volatile boolean signedIn = true;
 
 	public LocalManagerAccess(ServerManagerMBean manager) {
 		this.manager = manager;
+		this.seen = (ServerManagerMBean) java.lang.reflect.Proxy.newProxyInstance(ServerManagerMBean.class.getClassLoader(),
+				new Class<?>[] { ServerManagerMBean.class }, (proxy, method, args) -> {
+					switch (method.getName()) {
+					case "isPrimaryDomainAdministrator":
+						return primaryDomainAdministrator;
+					case "isRegistryChosen":
+						return registryChosen;
+					case "signedInAs":
+						return "alice@example.com";
+					default:
+						try {
+							return method.invoke(manager, args);
+						} catch (java.lang.reflect.InvocationTargetException e) {
+							throw e.getCause();
+						}
+					}
+				});
 	}
 
 	@Override
@@ -22,7 +44,7 @@ public class LocalManagerAccess implements ManagerAccess {
 		if (!signedIn) {
 			throw new ManagerException(401, "Sign in");
 		}
-		return manager;
+		return seen;
 	}
 
 	@Override

@@ -13,7 +13,7 @@ The application knows nothing about any server but what the process that runs th
 redeployed. The application asks it, over JMX on the loopback address (port 9020, `parley.admin.managerPort`), which
 types of server it has (`IrcServer`, `FtpServer`, ...), what each one's settings are (label, description, type, default,
 required, advanced, allowed words, range, fields of a record) and whether a set of values can be used. The administrator
-signs in to it from the page with a Parley user account that holds the `parley-admin` permission; the password is used
+signs in to it from the page with a Parley user account that holds the `admin` permission; the password is used
 for that one sign in and is not kept. The administrator can put installed servers in groups (the mail suite, say); a
 group has settings its servers share, kept by bare key (`dataStore`) and applied to each member that has that setting,
 under the member's own values. The application keeps the groups and each server's own settings, and sends the process
@@ -43,13 +43,27 @@ At most two files, in one folder:
 Nothing is configured, and no one has to prepare the machine:
 
 1. The process that runs the servers starts with no administrator. The first person to open the page is asked to choose a
-   name and password for the first one (this works only from the machine the process runs on, and once: after that
-   the form is gone).
-2. With no settings file, the page asks where to keep what is installed. A folder on this machine is suggested; a
-   `filesource:` address with a secret works too. The page writes the settings file (and the secret file), makes the
-   folder, and opens it. The data store is chosen once: to use another, change the settings file and restart; what is
-   installed is not moved.
-3. The **Users** page adds, changes and removes the users of the process (an administrator can manage the servers). The
+   name and password for the first one. The name is `name@domain`, such as `admin@example.com`; the domain becomes the
+   **primary domain**, and the user gets the `admin` permission. This works once: after that the form is gone.
+   Whoever reaches an unconfigured page first can make this administrator, so limit the page to the machine (or a
+   network you trust) until it is done; the process's own connection is on the loopback address only, but the page
+   connects to it on behalf of every visitor.
+2. The new administrator chooses the **kind of user registry** from a drop-down (a users file, a database, ...) and fills
+   in what that kind needs (a path, a database address). If no registry is there, the page offers to make it, with a
+   first administrator for it (the administrator just made, by default); if one is, the page asks for an administrator
+   of that registry, one of its primary domain, to sign in with. The choice is kept in the process's own settings file
+   (a secret in an owner-only file the setting refers to), and the process uses the registry at once; the page signs out and
+   the administrator signs in again.
+3. The page asks where to keep what is installed. A folder on this machine is suggested (the admin's own folder, `data` in
+   the folder of the settings file); a `filesource:` address with a secret works too. A place on this machine's disk must
+   be inside the folders that whoever installed the application allows (`parley.admin.dataRoots`, a context parameter or
+   system property, folders separated as in a class path; by default only the admin's own folder). A link or `..` can't
+   take it out, and the application's own folder is always refused. The page writes the settings file (and the secret file),
+   makes the folder, and opens it.
+4. Afterwards, only an administrator of the **primary domain** may change the user registry or the data store (the
+   **Data store** and **User registry** links). Changing the data store copies what is installed to the new place, which
+   must be empty; the old place is left as it was.
+5. The **Users** page adds, changes and removes the users of the process (an administrator can manage the servers). The
    last administrator can't be removed.
 
 - Java 11 or later, Tomcat 10.1 or later (Jakarta Servlet 6.0)

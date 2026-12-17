@@ -41,7 +41,7 @@
 		$('flash').hidden = !text;
 	}
 	function show(name) {
-		['home', 'wizard', 'setup', 'groupPage', 'dataStorePage', 'usersPage'].forEach(function (s) { $(s).hidden = s !== name; });
+		['home', 'wizard', 'setup', 'groupPage', 'registryPage', 'dataStorePage', 'usersPage'].forEach(function (s) { $(s).hidden = s !== name; });
 	}
 	function labelOf(kind) {
 		var found = servers.filter(function (s) { return s.id === kind; })[0];
@@ -62,6 +62,10 @@
 	var dataStoreChosen = false;
 	var usersChangeable = false;
 	var suggestedDataStore = '';
+	var registryChosen = true;
+	var signedInAs = '';
+	var primaryAdmin = false; // the signed-in user is an administrator of the primary domain: only such a user changes the registry or the data store
+	var currentDataStore = '';
 
 	// shows who is signed in to the process, or why not; true when the servers can be used
 	function refreshManager() {
@@ -71,6 +75,11 @@
 			dataStoreChosen = signedIn && !!(r.data && r.data.dataStoreChosen);
 			usersChangeable = signedIn && !!(r.data && r.data.usersChangeable);
 			suggestedDataStore = (r.data && r.data.suggestedDataStore) || '';
+			registryChosen = !signedIn || !!(r.data && r.data.registryChosen);
+			signedInAs = (r.data && r.data.signedInAs) || '';
+			primaryAdmin = signedIn && !!(r.data && r.data.primaryDomainAdministrator);
+			currentDataStore = (r.data && r.data.dataStore) || '';
+			$('adminLinks').hidden = !(primaryAdmin && registryChosen && dataStoreChosen);
 			$('manager').hidden = false;
 			$('signinForm').hidden = signedIn;
 			$('signedIn').hidden = !signedIn;
@@ -80,7 +89,7 @@
 			$('managerNote').textContent = signedIn
 				? 'Signed in to the process that runs the servers.'
 				: firstAdministrator
-					? 'There is no administrator yet. Choose the name and password of the first one: you are signed in as soon as it is made.'
+					? 'There is no administrator yet. Choose the name and password of the first one. The name is name@domain, such as admin@example.com: the domain becomes the primary domain, whose administrators alone may later change where the users and the installed servers are kept. You are signed in as soon as it is made.'
 					: (r.data && r.data.message) || 'The process that runs the servers could not be asked.';
 			if (r.data && r.data.status === 503) {
 				// nothing to sign in to until it answers: the button tries again
@@ -121,7 +130,7 @@
 					$('managerNote').textContent = (r.data && r.data.message) || ('The server answered ' + r.status);
 				});
 			}
-			return refreshManager().then(function (ok) { return ok && dataStoreChosen ? loadServers() : null; }).then(route);
+			return refreshManager().then(function (ok) { return ok && registryChosen && dataStoreChosen ? loadServers() : null; }).then(route);
 		}).catch(function (e) { problem('Signing in failed: ' + e.message); });
 	}
 
@@ -962,12 +971,118 @@
 		}).catch(function (e) { problem('The group could not be made: ' + e.message); });
 	}
 
+	// ---------------------------------------------------------------- which user registry holds the users
+
+	var registry = { types: [], form: null, exists: null };
+
+	function registryProblem(text) {
+		$('registryProblem').textContent = text || '';
+		$('registryProblem').hidden = !text;
+	}
+
+	function registryPage() {
+		show('registryPage');
+		registryProblem('');
+		$('registryAdminBox').hidden = true;
+		$('registryNext').hidden = false;
+		$('registryType').disabled = false;
+		var changing = registryChosen;
+		$('registryTitle').textContent = changing ? 'Change where the users are kept' : 'Where are the users kept?';
+		$('registryNote').textContent = changing
+			? 'Choose the kind of user registry and say where it is. Then sign in with an administrator, of its primary domain, that it knows (or make its first one). You are signed out, and sign in again with that administrator.'
+			: 'The people who may sign in to this administration are kept in a user registry. Choose the kind, say where it is, and then sign in with an administrator that it knows (or make its first one).';
+		api('GET', 'registries').then(function (r) {
+			if (r.status !== 200) { throw new Error((r.data && r.data.message) || ('The server answered ' + r.status)); }
+			registry.types = r.data.types;
+			var select = $('registryType');
+			select.textContent = '';
+			registry.types.forEach(function (t) { select.appendChild(new Option(t.label, t.id)); });
+			return registryFields();
+		}).catch(function (e) { registryProblem('The kinds of registry could not be read: ' + e.message); });
+	}
+
+	function registryFields() {
+		var box = $('registryFields');
+		box.textContent = '';
+		registry.form = null;
+		var type = $('registryType').value;
+		if (!type) { return Promise.resolve(); }
+		return api('GET', 'registries/' + encodeURIComponent(type)).then(function (r) {
+			if (r.status !== 200) { throw new Error((r.data && r.data.message) || ('The server answered ' + r.status)); }
+			registry.form = settingsForm(r.data.settings, {}, {});
+			box.appendChild(registry.form.element);
+		});
+	}
+
+	function registryNext() {
+		registryProblem('');
+		if (!registry.form) { return; }
+		var type = $('registryType').value;
+		api('POST', 'registries/' + encodeURIComponent(type) + '/exists', { settings: registry.form.collect() }).then(function (r) {
+			if (r.status !== 200) { registryProblem((r.data && r.data.message) || ('The server answered ' + r.status)); return; }
+			registry.exists = !!r.data.exists;
+			$('registryAdminBox').hidden = false;
+			$('registryNext').hidden = true;
+			$('registryType').disabled = true;
+			$('registryPassword2Row').hidden = registry.exists;
+			$('registryPassword').autocomplete = registry.exists ? 'current-password' : 'new-password';
+			$('registryAdmin').value = registry.exists ? '' : signedInAs;
+			$('registryPassword').value = '';
+			$('registryPassword2').value = '';
+			$('registryAdminNote').textContent = registry.exists
+				? 'A user registry is already there. Sign in with an administrator of it, one of its primary domain.'
+				: 'There is no user registry there yet. It will be made, with this as its first administrator. The name is name@domain, and its domain becomes the primary domain of the new registry.';
+			$('registryUse').textContent = registry.exists ? 'Use this registry' : 'Make it and use it';
+		}).catch(function (e) { registryProblem('The place could not be checked: ' + e.message); });
+	}
+
+	function registryBack() {
+		$('registryAdminBox').hidden = true;
+		$('registryNext').hidden = false;
+		$('registryType').disabled = false;
+		$('registryPassword').value = '';
+		$('registryPassword2').value = '';
+		registryProblem('');
+	}
+
+	function registryUse() {
+		registryProblem('');
+		var type = $('registryType').value;
+		var base = 'registries/' + encodeURIComponent(type);
+		var body = { settings: registry.form.collect(), admin: $('registryAdmin').value.trim(), password: $('registryPassword').value };
+		if (!body.admin || !body.password) { registryProblem('The administrator needs a name and a password.'); return; }
+		if (!registry.exists && body.password !== $('registryPassword2').value) { registryProblem('The two passwords are not the same.'); return; }
+		var made = registry.exists ? Promise.resolve({ status: 201 }) : api('POST', base + '/create', body);
+		made.then(function (r) {
+			if (r.status !== 201) { registryProblem((r.data && r.data.message) || ('The server answered ' + r.status)); return null; }
+			return api('POST', base + '/use', body).then(function (u) {
+				$('registryPassword').value = '';
+				$('registryPassword2').value = '';
+				if (u.status !== 200) { registryProblem((u.data && u.data.message) || ('The server answered ' + u.status)); return null; }
+				servers = [];
+				fillServers();
+				location.hash = '#/';
+				return refreshManager().then(function () {
+					route();
+					$('managerNote').textContent = 'The users are now kept where you chose. Sign in with an administrator of that registry.';
+				});
+			});
+		}).catch(function (e) { registryProblem('The registry could not be used: ' + e.message); });
+	}
+
 	// ---------------------------------------------------------------- where what is installed is kept
 
 	function dataStorePage() {
 		show('dataStorePage');
 		$('dataStoreProblem').hidden = true;
-		if (!$('dataStoreUrl').value) { $('dataStoreUrl').value = suggestedDataStore; }
+		var changing = dataStoreChosen;
+		$('dataStoreTitle').textContent = changing ? 'Change where what is installed is kept' : 'Where should what is installed be kept?';
+		$('dataStoreChangeNote').hidden = !changing;
+		$('dataStoreChangeNote').textContent = changing
+			? 'It is kept in ' + currentDataStore + '. Everything installed is copied to the new place, which must be empty, and the old place is left as it is.'
+			: '';
+		$('saveDataStore').textContent = changing ? 'Copy to this place and use it' : 'Use this place';
+		if (!$('dataStoreUrl').value && !changing) { $('dataStoreUrl').value = suggestedDataStore; }
 	}
 
 	function saveDataStore() {
@@ -981,8 +1096,13 @@
 				box.hidden = false;
 				return null;
 			}
+			var changed = dataStoreChosen;
 			dataStoreChosen = true;
-			return loadServers().then(function () { location.hash = '#/'; route(); });
+			return refreshManager().then(loadServers).then(function () {
+				location.hash = '#/';
+				route();
+				if (changed) { flash('The installed servers are copied to ' + (r.data.dataStore || 'the new place') + ' (' + (r.data.copied || 0) + ' files). The old place is as it was.'); }
+			});
 		}).catch(function (e) { box.textContent = 'The data store could not be set: ' + e.message; box.hidden = false; });
 	}
 
@@ -1075,7 +1195,10 @@
 		var flashed = !$('flash').hidden;
 		problem('');
 		var parts = location.hash.replace(/^#\/?/, '').split('/');
-		if (signedIn && !dataStoreChosen) { flash(''); dataStorePage(); }
+		if (signedIn && !registryChosen) { flash(''); registryPage(); }
+		else if (signedIn && !dataStoreChosen) { flash(''); dataStorePage(); }
+		else if (parts[0] === 'registry' && primaryAdmin) { flash(''); registryPage(); }
+		else if (parts[0] === 'data-store' && primaryAdmin) { flash(''); dataStorePage(); }
 		else if (parts[0] === 'users' && usersChangeable) { flash(''); usersPage(); }
 		else if (parts[0] === 'install') { flash(''); install(); }
 		else if (parts[0] === 'group' && parts[1]) { flash(''); group(decodeURIComponent(parts[1])); }
@@ -1098,6 +1221,10 @@
 	$('signin').addEventListener('click', signIn);
 	$('signout').addEventListener('click', signOut);
 	$('saveDataStore').addEventListener('click', saveDataStore);
+	$('registryType').addEventListener('change', function () { registryFields().catch(function (e) { registryProblem(e.message); }); });
+	$('registryNext').addEventListener('click', registryNext);
+	$('registryBack').addEventListener('click', registryBack);
+	$('registryUse').addEventListener('click', registryUse);
 	$('addUser').addEventListener('click', addUser);
 	$('saveChangePassword').addEventListener('click', saveChangePassword);
 	$('cancelChangePassword').addEventListener('click', function () { $('changePasswordBox').hidden = true; changing = null; });
@@ -1124,7 +1251,7 @@
 		$('look').appendChild(ParleyLook.button());
 	});
 
-	refreshManager().then(function (ok) { return ok && dataStoreChosen ? loadServers() : null; }).then(route).catch(function (e) {
+	refreshManager().then(function (ok) { return ok && registryChosen && dataStoreChosen ? loadServers() : null; }).then(route).catch(function (e) {
 		$('server').textContent = '';
 		$('server').appendChild(new Option('Unavailable', ''));
 		problem('The list of servers could not be read: ' + e.message);

@@ -40,9 +40,36 @@
 		</p>
 	</section>
 
+	<!-- which user registry holds the users: asked once, of the first administrator, and changeable by an administrator of the primary domain -->
+	<section id="registryPage" class="card" hidden>
+		<h2 id="registryTitle">Where are the users kept?</h2>
+		<p id="registryNote" class="note">The people who may sign in to this administration are kept in a user registry. Choose the kind, say where it is, and then sign in with an administrator that it knows (or make its first one).</p>
+		<label for="registryType">Kind of user registry</label>
+		<select id="registryType"></select>
+		<div id="registryFields"></div>
+		<p class="actions"><button id="registryNext" type="button">Next</button></p>
+		<div id="registryAdminBox" hidden>
+			<p id="registryAdminNote" class="note"></p>
+			<label for="registryAdmin">Administrator (name@domain)</label>
+			<input id="registryAdmin" type="text" autocomplete="off">
+			<label for="registryPassword">Password</label>
+			<input id="registryPassword" type="password" autocomplete="new-password">
+			<div id="registryPassword2Row" hidden>
+				<label for="registryPassword2">Password again</label>
+				<input id="registryPassword2" type="password" autocomplete="new-password">
+			</div>
+			<p class="actions">
+				<button id="registryUse" type="button">Use this registry</button>
+				<button id="registryBack" type="button">Back</button>
+			</p>
+		</div>
+		<p id="registryProblem" class="problem" hidden></p>
+	</section>
+
 	<!-- where the admin keeps what is installed: asked once, of someone who has signed in -->
 	<section id="dataStorePage" class="card" hidden>
-		<h2>Where should what is installed be kept?</h2>
+		<h2 id="dataStoreTitle">Where should what is installed be kept?</h2>
+		<p id="dataStoreChangeNote" class="note" hidden></p>
 		<p class="note">The admin keeps the servers you install, their groups and their settings in one place, called the data store. It can be a folder on this machine, or any place Parley can reach, written as a <code>filesource:</code> address. Only this choice and, if the place needs a secret, the secret are kept on this machine's disk.</p>
 		<label for="dataStoreUrl">Data store</label>
 		<input id="dataStoreUrl" type="text" autocomplete="off">
@@ -96,6 +123,7 @@
 			<button id="addGroup" type="button">Add a group</button>
 		</p>
 		<p class="actions" id="usersLink" hidden><a href="#/users">Users</a></p>
+		<p class="actions" id="adminLinks" hidden><a href="#/data-store">Data store</a> <a href="#/registry">User registry</a></p>
 		<p id="location" class="note"></p>
 	</section>
 

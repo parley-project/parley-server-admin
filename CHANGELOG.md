@@ -2,10 +2,18 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Added (2026-12-16: choosing the user registry, and changing the data store)
+
+- **The first run asks which user registry to use** (kind from a drop-down, then what it needs), makes it when it is not there (with its first administrator), or asks for a known administrator of it; the process uses it at once and keeps the choice. API: `GET api/registries`, `GET api/registries/<type>`, `POST api/registries/<type>/exists|create|use`; `GET api/manager` also says `registryChosen`, `registryType`, `signedInAs`, `primaryDomain` and `primaryDomainAdministrator`.
+- **The permission is `admin`**, the registry's own; the first administrator is `name@domain`, and only an administrator of that primary domain may change the registry or the data store.
+- **The data store can be changed** (`POST api/manager/data-store` once it is chosen): everything installed is copied to the new, empty place and the old one is left alone; the secret file alternates between `data-store.secret` and `data-store-2.secret` while it is copied.
+- **A data store on this machine's disk must be inside permitted folders** (`parley.admin.dataRoots`; by default the admin's own folder); links and `..` are resolved first, and the application's own folder is refused.
+- The page has **Data store** and **User registry** links for an administrator of the primary domain, and a second drop-down (the kind of registry).
+
 ### Changed (2026-12-16: the admin keeps at most two files on its own disk)
 
 - **Everything the admin keeps (what is installed, the groups, each server's settings) goes in a data store**: a folder at a path or a `filesource:` address, on any file system Parley reaches. The only things on the disk of the machine it runs on are the settings file, which names the data store, and a secret file when the address needs a secret (`password=@file:<path>`, the file holding the secret alone). Both are owner-readable only. The settings file is `.parley-server-admin/settings.properties` in the home folder of the user running it, or what the system property or context parameter **`parley.admin.settings`** names. **`parley.admin.folder` is gone**: the folder it named is now a data store that a person has to choose again, and what is in it is not moved.
-- Until a data store is chosen, everything that reads or keeps what is installed answers 409, and the page, once someone has signed in, asks where to keep it (a folder is suggested). It is chosen once through the page (`POST api/manager/data-store`); to use another, change the settings file and restart.
+- Until a data store is chosen, everything that reads or keeps what is installed answers 409, and the page, once someone has signed in, asks where to keep it (a folder is suggested). It is chosen through the page (`POST api/manager/data-store`); to use another later, see the entry above.
 - The data store is opened when it is first used, so one that is not reachable at start does not stop the application.
 
 ### Added (2026-12-16: the first administrator and the users of the process)
@@ -21,7 +29,7 @@
 ### Changed (2026-12-16: the servers are run by their own process)
 
 - **The types of server and their settings no longer come from the war's class path: they come from the process that runs the servers** (`ServerManagerMain` in parley-net), over JMX on the loopback address (`parley.admin.managerPort`, default 9020; a context parameter or system property). The war needs no server jars for this. `ServerList`, `ServerEntry`, `ServiceServerList` and `ServerDescription` are gone: `ServerModel` is what the process says about one type, `ManagerAccess` / `JmxManagerAccess` reach the process.
-- **Sign in**: the page asks for a Parley user account (`POST api/manager/signin`; `GET api/manager` says who is signed in). The account must hold the `parley-admin` permission in the user registry the process uses. The password is not kept; the session holds the connection.
+- **Sign in**: the page asks for a Parley user account (`POST api/manager/signin`; `GET api/manager` says who is signed in). The account must hold the `admin` permission in the user registry the process uses. The password is not kept; the session holds the connection.
 - **Start, Stop, Restart, Turn on, Turn off** on a server's page (`POST api/setups/<uuid>/<start|stop|restart|on|off>`), with the state, the ports and their connections, and "restart to apply" for settings saved since it started. The state is in the list too.
 - What is saved is sent to the process (a new server, a changed server, and each member of a group whose shared settings changed), the group's values merged into the server's own. What the process refuses is not saved. Deleting a server deletes it in the process too, and is refused (409) while it runs.
 - Without the process, what is installed is still listed and the page says why nothing else can be done (401 to sign in, 503 when it can't be reached).

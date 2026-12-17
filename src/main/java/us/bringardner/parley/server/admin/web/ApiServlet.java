@@ -127,6 +127,11 @@ public class ApiServlet extends HttpServlet {
 					out.put("settingsFile", settings.getLocation());
 				}
 				out.put("usersChangeable", m.isUsersChangeable());
+				out.put("registryChosen", m.isRegistryChosen());
+				out.put("registryType", m.getRegistryType());
+				out.put("signedInAs", m.signedInAs());
+				out.put("primaryDomain", m.primaryDomain());
+				out.put("primaryDomainAdministrator", m.isPrimaryDomainAdministrator());
 				send(res, 200, out);
 			} catch (ManagerException e) {
 				Map<String, Object> out = new LinkedHashMap<>();
@@ -136,6 +141,33 @@ public class ApiServlet extends HttpServlet {
 				// only a process that can be reached can have no administrator yet
 				out.put("firstAdministrator", e.getStatus() == 401 && access().needsFirstAdministrator());
 				send(res, 200, out);
+			}
+		} else if (p.length == 1 && p[0].equals("registries")) {
+			List<Map<String, Object>> types = new ArrayList<>();
+			for (ServerManagerMBean.ServerTypeInfo t : manager(req).registryTypes()) {
+				types.add(Map.of("id", t.getId(), "label", t.getLabel()));
+			}
+			send(res, 200, Map.of("types", types));
+		} else if (p.length == 2 && p[0].equals("registries")) {
+			try {
+				List<Map<String, Object>> settings = new ArrayList<>();
+				for (ServerManagerMBean.SettingInfo i : manager(req).describeRegistry(p[1])) {
+					Map<String, Object> m = new LinkedHashMap<>();
+					m.put("key", i.getKey());
+					m.put("label", i.getLabel());
+					m.put("description", i.getDescription());
+					m.put("type", i.getType().toLowerCase());
+					m.put("default", i.getDefaultValue() == null ? "" : i.getDefaultValue());
+					m.put("required", i.isRequired());
+					m.put("advanced", i.isAdvanced());
+					if (i.getAllowed() != null && !i.getAllowed().isEmpty()) {
+						m.put("allowed", i.getAllowed());
+					}
+					settings.add(m);
+				}
+				send(res, 200, Map.of("settings", settings));
+			} catch (IllegalArgumentException e) {
+				send(res, 404, Map.of("message", e.getMessage()));
 			}
 		} else if (p.length == 1 && p[0].equals("users")) {
 			try {
@@ -213,8 +245,14 @@ public class ApiServlet extends HttpServlet {
 			access().firstAdministrator(req.getSession(true), text(body.get("user")), text(body.get("password")));
 			send(res, 200, Map.of("signedIn", true));
 		} else if (p.length == 2 && p[0].equals("manager") && p[1].equals("data-store")) {
-			manager(req); // only someone signed in says where it is kept
+			ServerManagerMBean m = manager(req); // only someone signed in says where it is kept
+			if (!m.isPrimaryDomainAdministrator()) {
+				send(res, 403, Map.of("message", "Only an administrator of the primary domain may choose or change the data store"));
+				return;
+			}
 			dataStore(res, body(req));
+		} else if (p.length == 3 && p[0].equals("registries")) {
+			registry(req, res, p[1], p[2]);
 		} else if (p.length == 1 && p[0].equals("users")) {
 			Map<String, Object> body = body(req);
 			ServerManagerMBean m = manager(req);
@@ -753,6 +791,38 @@ public class ApiServlet extends HttpServlet {
 		return ret;
 	}
 
+	/** exists, create and use, for a registry type */
+	private void registry(HttpServletRequest req, HttpServletResponse res, String type, String what) throws IOException, ManagerException {
+		Map<String, Object> body = body(req);
+		ServerManagerMBean m = manager(req);
+		Map<String, String> settings = values(body);
+		try {
+			switch (what) {
+			case "exists":
+				send(res, 200, Map.of("exists", m.registryExists(type, settings)));
+				break;
+			case "create":
+				m.createRegistry(type, settings, text(body.get("admin")), text(body.get("password")));
+				send(res, 201, Map.of("created", true));
+				break;
+			case "use":
+				m.useRegistry(type, settings, text(body.get("admin")), text(body.get("password")));
+				// the person signed in to the old registry: sign in again, with an administrator of the new one
+				access().signOut(req.getSession(true));
+				send(res, 200, Map.of("signedOut", true));
+				break;
+			default:
+				send(res, 404, Map.of("message", "There is no " + what));
+			}
+		} catch (SecurityException e) {
+			send(res, 403, Map.of("message", e.getMessage()));
+		} catch (IllegalArgumentException e) {
+			send(res, 422, Map.of("message", e.getMessage()));
+		} catch (IllegalStateException | java.io.UncheckedIOException e) {
+			send(res, 409, Map.of("message", e.getMessage()));
+		}
+	}
+
 	private ServerManagerMBean manager(HttpServletRequest req) throws ManagerException {
 		return access().manager(req.getSession(true));
 	}
@@ -798,16 +868,23 @@ public class ApiServlet extends HttpServlet {
 		}
 	}
 
-	/** Keep where the data store is, once, and open it */
+	/** Keep where the data store is, and open it; once it is chosen, this changes it, copying what is installed to the new one */
 	private synchronized void dataStore(HttpServletResponse res, Map<String, Object> body) throws IOException {
 		AdminSettings settings = settings();
 		if (settings == null) {
 			throw new IllegalStateException("The application has nowhere to keep its settings");
 		}
 		try {
-			settings.configure(text(body.get("url")), text(body.get("secret")));
+			Map<String, Object> out = new LinkedHashMap<>();
+			if (settings.isConfigured()) {
+				out.put("copied", settings.change(text(body.get("url")), text(body.get("secret"))));
+				getServletContext().removeAttribute(SetupStore.ATTRIBUTE); // opened again, at the new place
+			} else {
+				settings.configure(text(body.get("url")), text(body.get("secret")));
+			}
 			store();
-			send(res, 200, Map.of("dataStore", settings.getDataStoreForDisplay()));
+			out.put("dataStore", settings.getDataStoreForDisplay());
+			send(res, 200, out);
 		} catch (IllegalStateException e) {
 			send(res, 409, Map.of("message", e.getMessage()));
 		} catch (IllegalArgumentException | IOException e) {
