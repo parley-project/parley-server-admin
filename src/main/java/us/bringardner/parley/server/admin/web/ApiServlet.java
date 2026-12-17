@@ -366,7 +366,7 @@ public class ApiServlet extends HttpServlet {
 	 * @return what the process refuses, empty if it kept it
 	 */
 	private List<Map<String, String>> push(ServerManagerMBean m, ServerModel model, Setup s, Map<String, String> shared) {
-		Map<String, String> merged = model.layered(shared, s.getValues());
+		Map<String, String> merged = model.withDataStore(model.layered(shared, s.getValues()), m.dataFolder(s.getId()));
 		List<ProblemInfo> refused = known(m, s.getId()) ? m.change(s.getId(), s.getName(), merged)
 				: m.create(s.getId(), s.getKind(), s.getName(), merged);
 		List<Map<String, String>> ret = new ArrayList<>();
@@ -432,8 +432,9 @@ public class ApiServlet extends HttpServlet {
 			send(res, 409, Map.of("message", "The process that runs the servers has no " + s.getKind()));
 			return;
 		}
-		if (!known(m, id)) {
-			// installed before the process had it: it is sent now
+		if (!known(m, id) || what.equals("start") || what.equals("restart")) {
+			// installed before the process had it, or about to start: it is sent now, as it is now (the data store
+			// the process gives it included), so a server saved before that is still started with one
 			List<Map<String, String>> refused = push(m, e, s, groupValues(s.getGroup()));
 			if (!refused.isEmpty()) {
 				send(res, 422, Map.of("problems", refused));

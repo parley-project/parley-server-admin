@@ -2,6 +2,11 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Added (2026-12-16: a server that keeps data gets a data folder)
+
+- When a type of server has a `dataStore` setting and the person gave no value, the admin sends the process's own data folder for the set-up (`<process folder>/data/<id>`, which the process reports) with the other settings, so the server starts with no folder made on the host. A value the person gave is sent as it is, and the admin does not keep the one it plugged in.
+- Start and Restart send the set-up to the process as it is now, so a server saved before it had a data store gets one when it starts.
+
 ### Changed (2026-12-16: the servers are run by their own process)
 
 - **The types of server and their settings no longer come from the war's class path: they come from the process that runs the servers** (`ServerManagerMain` in parley-net), over JMX on the loopback address (`parley.admin.managerPort`, default 9020; a context parameter or system property). The war needs no server jars for this. `ServerList`, `ServerEntry`, `ServiceServerList` and `ServerDescription` are gone: `ServerModel` is what the process says about one type, `ManagerAccess` / `JmxManagerAccess` reach the process.

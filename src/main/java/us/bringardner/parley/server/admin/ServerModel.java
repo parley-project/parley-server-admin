@@ -134,6 +134,31 @@ public final class ServerModel {
 		return ret;
 	}
 
+	/** The bare key of the setting for where a server keeps its data (the framework's {@code dataStore}) */
+	public static final String DATA_STORE_KEY = "dataStore";
+
+	/**
+	 * A server that keeps its data in a data store needs one (decision T66), and the person need not give it: when the type
+	 * has that setting and the settings have no value for it, the process's own folder for the set-up is plugged in (decision
+	 * T67). A value the person gave is left alone.
+	 *
+	 * @param effective the settings the server would have, by full name
+	 * @param folder    the process's data folder for this set-up (see {@code ServerManagerMBean.dataFolder})
+	 * @return the settings with the data store, a new map
+	 */
+	public Map<String, String> withDataStore(Map<String, String> effective, String folder) {
+		Map<String, String> ret = new LinkedHashMap<>(effective);
+		for (SettingInfo s : settings) {
+			if (DATA_STORE_KEY.equals(s.getName())) {
+				String v = ret.get(s.getKey());
+				if (v == null || v.trim().isEmpty()) {
+					ret.put(s.getKey(), folder);
+				}
+			}
+		}
+		return ret;
+	}
+
 	/**
 	 * @param effective the settings the server would have, by full name
 	 * @return what the server says is wrong with them, empty if they can be used

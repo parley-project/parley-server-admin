@@ -55,6 +55,7 @@ class WebAppTest {
 		}
 		manager = new ServerManager(base.getChild("manager-" + System.nanoTime()), List.of(
 				new ServerManager.ServerType("SampleServer", "SampleServer", "", SampleServer::new),
+				new ServerManager.ServerType("DataSampleServer", "DataSampleServer", "", DataSampleServer::new),
 				new ServerManager.ServerType("IrcServer", "IrcServer", "", IrcServer::new)));
 		access = new LocalManagerAccess(manager);
 		server.getContext().getServletContext().setAttribute(ManagerAccess.ATTRIBUTE, access);
@@ -446,7 +447,7 @@ class WebAppTest {
 		for (JsonNode t : servers) {
 			ids.add(t.get("id").asText());
 		}
-		assertEquals(java.util.Set.of("SampleServer", "IrcServer"), ids);
+		assertEquals(java.util.Set.of("SampleServer", "DataSampleServer", "IrcServer"), ids);
 		// a type the process does not have is not known to the admin, whatever is on its class path
 		assertEquals(404, get("/api/servers/MqttServer").statusCode());
 	}
@@ -545,6 +546,64 @@ class WebAppTest {
 		assertEquals(422, bad.statusCode());
 		assertEquals("7010", JSON.readTree(get("/api/groups/" + group).body()).get("values").get("port").asText());
 		manager.stop(a);
+	}
+
+	/** the full name of a setting of a type of server, found by what the server says */
+	private String keyOf(String type, String end) throws Exception {
+		for (JsonNode s : JSON.readTree(get("/api/servers/" + type).body()).get("settings")) {
+			if (s.get("key").asText().endsWith(end)) {
+				return s.get("key").asText();
+			}
+		}
+		throw new AssertionError(type + " has no setting that ends with " + end);
+	}
+
+	@Test
+	void aServerThatKeepsDataGetsTheProcessesFolderForItWhenThePersonGaveNone() throws Exception {
+		String data = keyOf("DataSampleServer", ".dataStore");
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"DataSampleServer\",\"name\":\"keeps\",\"settings\":{}}"));
+		assertEquals(manager.dataFolder(id), manager.settings(id).get(data), "the process's folder is plugged in");
+		// the admin keeps only what the person gave
+		SetupStore store = (SetupStore) server.getContext().getServletContext().getAttribute(SetupStore.ATTRIBUTE);
+		assertFalse(store.get(id).getValues().containsKey(data));
+		assertEquals(200, send("POST", "/api/setups/" + id + "/start", "").statusCode());
+		assertEquals("RUNNING", manager.setup(id).getState());
+		assertTrue(new java.io.File(manager.dataFolder(id)).isDirectory(), "the process made it when the server started");
+		manager.stop(id);
+	}
+
+	@Test
+	void aDataStoreThePersonGaveIsNotReplaced() throws Exception {
+		String data = keyOf("DataSampleServer", ".dataStore");
+		java.io.File mine = java.nio.file.Files.createTempDirectory(new java.io.File(base.getAbsolutePath()).toPath(), "mine").toFile();
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"DataSampleServer\",\"name\":\"mine\",\"settings\":{\""
+				+ data + "\":\"" + mine.getAbsolutePath().replace("\\", "\\\\") + "\"}}"));
+		assertEquals(mine.getAbsolutePath(), manager.settings(id).get(data));
+		assertEquals(200, send("POST", "/api/setups/" + id + "/start", "").statusCode());
+		assertFalse(new java.io.File(manager.dataFolder(id)).exists(), "the process's folder is not made");
+		manager.stop(id);
+	}
+
+	@Test
+	void aServerWithNoDataStoreSettingIsNotGivenOne() throws Exception {
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"plain\",\"settings\":{}}"));
+		assertTrue(manager.settings(id).keySet().stream().noneMatch(k -> k.endsWith(".dataStore")), manager.settings(id).toString());
+	}
+
+	@Test
+	void aServerThePersonSavedBeforeItHadADataStoreGetsOneWhenItStarts() throws Exception {
+		// the process has the set-up as the admin first sent it, with no data store
+		String data = keyOf("DataSampleServer", ".dataStore");
+		String port = keyOf("DataSampleServer", ".port");
+		SetupStore store = (SetupStore) server.getContext().getServletContext().getAttribute(SetupStore.ATTRIBUTE);
+		Setup old = store.create("DataSampleServer", "old", java.util.Map.of());
+		manager.create(old.getId(), "DataSampleServer", "old", java.util.Map.of(port, "0"));
+		assertFalse(manager.settings(old.getId()).containsKey(data));
+		Response started = send("POST", "/api/setups/" + old.getId() + "/start", "");
+		assertEquals(200, started.statusCode(), started.body());
+		assertEquals(manager.dataFolder(old.getId()), manager.settings(old.getId()).get(data));
+		assertEquals("RUNNING", manager.setup(old.getId()).getState());
+		manager.stop(old.getId());
 	}
 
 	@Test

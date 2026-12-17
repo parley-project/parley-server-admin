@@ -49,6 +49,13 @@ buttons that fit: Start, Stop, Restart, and Turn off / Turn on. A server that is
 boot and Start is refused until it is turned on. A server that was installed before the process knew it is sent to the
 process the first time it is started or saved.
 
+## Where a server keeps its data
+
+A server that keeps data has a *Data store* setting. Leave it empty and the admin gives the server a folder inside the
+process's own folder (`<process folder>/data/<set-up id>`); the process makes it when the server starts and never takes it
+away, even when the set-up is deleted. Give a path, or a `filesource:` URL, to keep the data somewhere else: then the
+folder is yours to make and the process's user must be able to write in it.
+
 ## Deleting
 
 "Delete this server" on a server's page removes it and its settings after a confirmation, and from the process that runs the servers; a server that is running is not deleted until it is stopped. "Delete this group" on a group's page does the same for the group, but only when no server is in it; the page names the ones that are, and you move or delete them first.
