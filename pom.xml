@@ -55,12 +55,13 @@
 			<artifactId>parley-net</artifactId>
 			<version>${project.version}</version>
 		</dependency>
-		<!-- Servers the admin offers to install, found through their META-INF/services files. Temporary: the first
-		     server, until it is decided how server jars get to the application (a plugin folder, say) -->
+		<!-- The tests run an IRC server in a manager of their own. The war carries no server: the types of server come from
+		     the process that runs them (ServerManagerMain) -->
 		<dependency>
 			<groupId>us.bringardner.parley</groupId>
 			<artifactId>parley-irc</artifactId>
 			<version>${project.version}</version>
+			<scope>test</scope>
 		</dependency>
 		<dependency>
 			<groupId>com.fasterxml.jackson.core</groupId>

@@ -24,6 +24,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import us.bringardner.parley.files.FileSource;
 import us.bringardner.parley.files.FileSourceFactory;
+import us.bringardner.parley.irc.server.IrcServer;
+import us.bringardner.parley.net.server.ServerManager;
 
 /** The web application in an embedded Tomcat: the page, the look and the logo it uses, and the list of servers. */
 class WebAppTest {
@@ -33,6 +35,8 @@ class WebAppTest {
 	// Tomcat can be started once in a JVM (it installs a URL stream handler factory), so one server serves every test
 	private static DevServer server;
 	private static FileSource base;
+	private static ServerManager manager;
+	private static LocalManagerAccess access;
 
 	@BeforeAll
 	static void start() throws Exception {
@@ -44,8 +48,23 @@ class WebAppTest {
 		server.start();
 	}
 
+	/** a process of the servers in this JVM, with a new folder for what it keeps, so each test starts with none */
+	private static void newManager() throws IOException {
+		if (manager != null) {
+			manager.close();
+		}
+		manager = new ServerManager(base.getChild("manager-" + System.nanoTime()), List.of(
+				new ServerManager.ServerType("SampleServer", "SampleServer", "", SampleServer::new),
+				new ServerManager.ServerType("IrcServer", "IrcServer", "", IrcServer::new)));
+		access = new LocalManagerAccess(manager);
+		server.getContext().getServletContext().setAttribute(ManagerAccess.ATTRIBUTE, access);
+	}
+
 	@AfterAll
 	static void stop() throws Exception {
+		if (manager != null) {
+			manager.close();
+		}
 		server.stop();
 		delete(base);
 	}
@@ -93,13 +112,9 @@ class WebAppTest {
 		}
 	}
 
-	private void offer(ServerEntry... entries) {
-		server.getContext().getServletContext().setAttribute(ServerList.ATTRIBUTE, (ServerList) () -> List.of(entries));
-	}
-
 	@BeforeEach
 	void theListTheListenerMade() throws IOException {
-		server.getContext().getServletContext().setAttribute(ServerList.ATTRIBUTE, new ServiceServerList());
+		newManager();
 		// each test starts with nothing installed
 		server.getContext().getServletContext().setAttribute(SetupStore.ATTRIBUTE,
 				new SetupStore(base.getChild("installed-" + System.nanoTime())));
@@ -237,38 +252,6 @@ class WebAppTest {
 		assertEquals(200, get("/parley-look/look.js").statusCode());
 		assertEquals(200, get("/brand/parley-icon-48.png").statusCode());
 		assertEquals(404, get("/brand/not-a-brand-file.png").statusCode());
-	}
-
-	@Test
-	void theApiListsTheServersItIsGiven() throws Exception {
-		offer(new ServerEntry("irc", "IRC", "An IRC server"), new ServerEntry("mqtt", "MQTT", null));
-		Response r = get("/api/servers");
-		assertEquals(200, r.statusCode());
-		assertTrue(r.headers.get("Content-Type").get(0).startsWith("application/json"));
-		JsonNode servers = new ObjectMapper().readTree(r.body()).get("servers");
-		assertEquals(2, servers.size());
-		assertEquals("irc", servers.get(0).get("id").asText());
-		assertEquals("IRC", servers.get(0).get("label").asText());
-		assertEquals("An IRC server", servers.get(0).get("description").asText());
-		assertEquals("", servers.get(1).get("description").asText());
-	}
-
-	@Test
-	void withNoListTheApiOffersNothing() throws Exception {
-		server.getContext().getServletContext().setAttribute(ServerList.ATTRIBUTE, null);
-		JsonNode servers = new ObjectMapper().readTree(get("/api/servers").body()).get("servers");
-		assertEquals(0, servers.size());
-	}
-
-	@Test
-	void theServersThatModulesListAreOfferedByDefault() throws Exception {
-		JsonNode servers = new ObjectMapper().readTree(get("/api/servers").body()).get("servers");
-		java.util.Set<String> ids = new java.util.HashSet<>();
-		for (JsonNode s : servers) {
-			ids.add(s.get("id").asText());
-		}
-		assertTrue(ids.contains("SampleServer"), "SampleServer is in the test's META-INF/services: " + servers);
-		assertTrue(ids.contains("IrcServer"), "IrcServer is in parley-irc's META-INF/services: " + servers);
 	}
 
 	@Test
@@ -454,5 +437,171 @@ class WebAppTest {
 		assertEquals(204, send("DELETE", "/api/groups/" + groupId, "").statusCode());
 		assertEquals(404, send("DELETE", "/api/groups/" + groupId, "").statusCode());
 		assertEquals(404, get("/api/groups/" + groupId).statusCode());
+	}
+
+	@Test
+	void theServerTypesAreTheOnesTheProcessHas() throws Exception {
+		JsonNode servers = JSON.readTree(get("/api/servers").body()).get("servers");
+		java.util.Set<String> ids = new java.util.HashSet<>();
+		for (JsonNode t : servers) {
+			ids.add(t.get("id").asText());
+		}
+		assertEquals(java.util.Set.of("SampleServer", "IrcServer"), ids);
+		// a type the process does not have is not known to the admin, whatever is on its class path
+		assertEquals(404, get("/api/servers/MqttServer").statusCode());
+	}
+
+	@Test
+	void anInstalledServerIsInTheProcessAndIsStartedAndStoppedFromThePage() throws Exception {
+		String key = settingEnding(".port").get("key").asText();
+		String first = String.valueOf(freePort());
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"settings\":{\"" + key + "\":\"" + first + "\"}}"));
+		// the process has it, with the settings the admin sent
+		assertEquals("first", manager.setup(id).getName());
+		assertEquals(first, manager.settings(id).get(key));
+		assertEquals("STOPPED", JSON.readTree(get("/api/setups").body()).get("setups").get(0).get("state").asText());
+		assertEquals("STOPPED", JSON.readTree(get("/api/setups/" + id).body()).get("state").get("state").asText());
+
+		Response started = send("POST", "/api/setups/" + id + "/start", "");
+		assertEquals(200, started.statusCode(), started.body());
+		JsonNode state = JSON.readTree(started.body()).get("state");
+		assertEquals("RUNNING", state.get("state").asText());
+		assertEquals(1, state.get("listeners").size());
+		assertTrue(state.get("listeners").get(0).get("open").asBoolean());
+
+		// a new value for a running server waits for a restart, and says so
+		String other = String.valueOf(freePort());
+		assertEquals(200, send("PUT", "/api/setups/" + id, "{\"name\":\"first\",\"settings\":{\"" + key + "\":\"" + other + "\"}}").statusCode());
+		JsonNode running = JSON.readTree(get("/api/setups/" + id).body()).get("state");
+		assertEquals("RUNNING", running.get("state").asText());
+		assertTrue(running.get("restartNeeded").asBoolean());
+		assertTrue(JSON.readTree(get("/api/setups").body()).get("setups").get(0).get("restartNeeded").asBoolean());
+
+		// it can't be deleted while it runs
+		Response refused = send("DELETE", "/api/setups/" + id, "");
+		assertEquals(409, refused.statusCode(), refused.body());
+		assertEquals(200, get("/api/setups/" + id).statusCode(), "it is still installed");
+
+		Response restarted = send("POST", "/api/setups/" + id + "/restart", "");
+		assertEquals(200, restarted.statusCode(), restarted.body());
+		JsonNode again = JSON.readTree(restarted.body()).get("state");
+		assertFalse(again.get("restartNeeded").asBoolean());
+		assertEquals(Integer.parseInt(other), again.get("listeners").get(0).get("port").asInt());
+
+		assertEquals(200, send("POST", "/api/setups/" + id + "/stop", "").statusCode());
+		assertEquals("STOPPED", JSON.readTree(get("/api/setups/" + id).body()).get("state").get("state").asText());
+		assertEquals(404, send("POST", "/api/setups/" + id + "/explode", "").statusCode());
+		assertEquals(404, send("POST", "/api/setups/none/start", "").statusCode());
+
+		assertEquals(204, send("DELETE", "/api/setups/" + id, "").statusCode());
+		assertEquals(0, manager.setups().size(), "the process let it go too");
+	}
+
+	private static int freePort() throws IOException {
+		try (java.net.ServerSocket s = new java.net.ServerSocket(0)) {
+			return s.getLocalPort();
+		}
+	}
+
+	@Test
+	void aServerThatIsOffIsNotStartedAndOnLetsItStartAgain() throws Exception {
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"settings\":{}}"));
+		JsonNode off = JSON.readTree(send("POST", "/api/setups/" + id + "/off", "").body()).get("state");
+		assertEquals("OFF", off.get("state").asText());
+		assertFalse(off.get("on").asBoolean());
+		Response refused = send("POST", "/api/setups/" + id + "/start", "");
+		assertEquals(409, refused.statusCode(), refused.body());
+		assertTrue(JSON.readTree(refused.body()).get("message").asText().contains("turned off"), refused.body());
+		assertEquals(200, send("POST", "/api/setups/" + id + "/on", "").statusCode());
+		assertEquals(200, send("POST", "/api/setups/" + id + "/start", "").statusCode());
+		send("POST", "/api/setups/" + id + "/stop", "");
+	}
+
+	@Test
+	void aServerThatCanNotStartSaysWhy() throws Exception {
+		String key = settingEnding(".port").get("key").asText();
+		try (java.net.ServerSocket taken = new java.net.ServerSocket(0)) {
+			String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"settings\":{\"" + key + "\":\"" + taken.getLocalPort() + "\"}}"));
+			Response r = send("POST", "/api/setups/" + id + "/start", "");
+			assertEquals(409, r.statusCode(), r.body());
+			JsonNode body = JSON.readTree(r.body());
+			assertFalse(body.get("message").asText().isEmpty());
+			assertEquals("FAILED", body.get("state").get("state").asText());
+			assertFalse(body.get("state").get("error").asText().isEmpty());
+		}
+	}
+
+	@Test
+	void whatAGroupSharesIsSentToItsRunningMembersAsSettingsToApplyAtRestart() throws Exception {
+		String group = idOf(send("POST", "/api/groups", "{\"name\":\"Suite\"}"));
+		String a = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{}}"));
+		String key = settingEnding(".port").get("key").asText();
+		assertEquals(java.util.Map.of(), manager.settings(a));
+		assertEquals(200, send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"port\":\"7010\"}}").statusCode());
+		assertEquals(java.util.Map.of(key, "7010"), manager.settings(a), "the member has the group's value merged in");
+		// what the process refuses is not saved: no value of the group is kept
+		manager.start(a);
+		Response bad = send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"port\":\"x\"}}");
+		assertEquals(422, bad.statusCode());
+		assertEquals("7010", JSON.readTree(get("/api/groups/" + group).body()).get("values").get("port").asText());
+		manager.stop(a);
+	}
+
+	@Test
+	void aServerInstalledBeforeTheProcessHadItIsSentWhenItIsUsed() throws Exception {
+		// as set up by an earlier version of the admin: kept here, unknown to the process
+		SetupStore store = (SetupStore) server.getContext().getServletContext().getAttribute(SetupStore.ATTRIBUTE);
+		Setup old = store.create("SampleServer", "old", java.util.Map.of());
+		assertEquals(0, manager.setups().size());
+		assertTrue(JSON.readTree(get("/api/setups/" + old.getId()).body()).get("state").isNull(), "the process does not know it yet");
+		assertEquals(200, send("POST", "/api/setups/" + old.getId() + "/start", "").statusCode());
+		assertEquals("RUNNING", manager.setup(old.getId()).getState());
+		manager.stop(old.getId());
+	}
+
+	@Test
+	void withoutTheProcessWhatIsInstalledIsListedButNothingElseCanBeDone() throws Exception {
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"settings\":{}}"));
+		access.gone = true;
+		try {
+			JsonNode list = JSON.readTree(get("/api/setups").body()).get("setups");
+			assertEquals(1, list.size());
+			assertFalse(list.get(0).has("state"), "no state is claimed");
+			JsonNode one = JSON.readTree(get("/api/setups/" + id).body());
+			assertTrue(one.get("server").isNull());
+			assertTrue(one.get("unavailable").asText().contains("can't be reached"), one.toString());
+			assertEquals(503, get("/api/servers").statusCode());
+			assertEquals(503, send("POST", "/api/setups/" + id + "/start", "").statusCode());
+			assertEquals(503, send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"x\",\"settings\":{}}").statusCode());
+			assertEquals(503, send("PUT", "/api/setups/" + id, "{\"name\":\"x\",\"settings\":{}}").statusCode());
+			assertEquals(503, send("DELETE", "/api/setups/" + id, "").statusCode());
+			assertEquals(1, JSON.readTree(get("/api/setups").body()).get("setups").size(), "nothing was lost");
+			JsonNode status = JSON.readTree(get("/api/manager").body());
+			assertFalse(status.get("signedIn").asBoolean());
+			assertEquals(503, status.get("status").asInt());
+			// groups, and what is in them, are still the admin's own
+			assertEquals(201, send("POST", "/api/groups", "{\"name\":\"G\"}").statusCode());
+		} finally {
+			access.gone = false;
+		}
+	}
+
+	@Test
+	void theApiNeedsASignInAndSaysSo() throws Exception {
+		access.signedIn = false;
+		try {
+			Response r = get("/api/servers");
+			assertEquals(401, r.statusCode());
+			assertTrue(JSON.readTree(r.body()).get("message").asText().contains("Sign in"));
+			assertFalse(JSON.readTree(get("/api/manager").body()).get("signedIn").asBoolean());
+			assertEquals(401, send("POST", "/api/manager/signin", "{\"user\":\"admin\",\"password\":\"wrong\"}").statusCode());
+			assertEquals(200, send("POST", "/api/manager/signin", "{\"user\":\"admin\",\"password\":\"secret\"}").statusCode());
+			assertEquals(200, get("/api/servers").statusCode());
+			assertTrue(JSON.readTree(get("/api/manager").body()).get("signedIn").asBoolean());
+			assertEquals(200, send("POST", "/api/manager/signout", "").statusCode());
+			assertEquals(401, get("/api/servers").statusCode());
+		} finally {
+			access.signedIn = true;
+		}
 	}
 }

@@ -48,6 +48,66 @@
 		return found ? found.label : kind;
 	}
 
+	// what a person is told of a server's state: running, stopped, off or failed, and whether its settings wait for a restart
+	function stateText(s) {
+		if (!s.state) { return '\u2014'; }
+		var words = { RUNNING: 'Running', STOPPED: 'Stopped', OFF: 'Off', FAILED: 'Failed' };
+		return (words[s.state] || s.state) + (s.restartNeeded ? ' (restart to apply new settings)' : '');
+	}
+
+	// ---------------------------------------------------------------- the process that runs the servers
+
+	var signedIn = false;
+
+	// shows who is signed in to the process, or why not; true when the servers can be used
+	function refreshManager() {
+		return api('GET', 'manager').then(function (r) {
+			signedIn = !!(r.data && r.data.signedIn);
+			$('manager').hidden = false;
+			$('signinForm').hidden = signedIn;
+			$('signedIn').hidden = !signedIn;
+			$('managerNote').textContent = signedIn
+				? 'Signed in to the process that runs the servers.'
+				: (r.data && r.data.message) || 'The process that runs the servers could not be asked.';
+			if (r.data && r.data.status === 503) {
+				// nothing to sign in to until it answers: the button tries again
+				$('signin').textContent = 'Try again';
+			} else {
+				$('signin').textContent = 'Sign in';
+			}
+			return signedIn;
+		});
+	}
+
+	function loadServers() {
+		return api('GET', 'servers').then(function (r) {
+			if (r.status !== 200) { throw new Error((r.data && r.data.message) || ('The server answered ' + r.status)); }
+			servers = r.data.servers;
+			fillServers();
+		});
+	}
+
+	function signIn() {
+		problem('');
+		api('POST', 'manager/signin', { user: $('user').value, password: $('password').value }).then(function (r) {
+			$('password').value = '';
+			if (r.status !== 200) {
+				return refreshManager().then(function () {
+					$('managerNote').textContent = (r.data && r.data.message) || ('The server answered ' + r.status);
+				});
+			}
+			return refreshManager().then(loadServers).then(route);
+		}).catch(function (e) { problem('Signing in failed: ' + e.message); });
+	}
+
+	function signOut() {
+		api('POST', 'manager/signout').then(function () {
+			servers = [];
+			fillServers();
+			return refreshManager();
+		}).then(route);
+	}
+
 	// ---------------------------------------------------------------- a form of a server's settings
 
 	// Shows the settings a server describes. values holds what has been set, by key; a setting that is not in it shows the
@@ -471,13 +531,14 @@
 			}
 			var table = make('table', null, 'list');
 			var head = make('tr');
-			['Name', 'Server', 'Group', ''].forEach(function (h) { head.appendChild(make('th', h)); });
+			['Name', 'Server', 'Group', 'State', ''].forEach(function (h) { head.appendChild(make('th', h)); });
 			table.appendChild(head);
 			r.data.setups.forEach(function (s) {
 				var row = make('tr');
 				row.appendChild(make('td', s.name));
 				row.appendChild(make('td', labelOf(s.kind)));
 				row.appendChild(make('td', s.groupName));
+				row.appendChild(make('td', stateText(s)));
 				var cell = make('td');
 				var open = make('a', 'Settings', 'button');
 				open.href = '#/setup/' + encodeURIComponent(s.id);
@@ -499,7 +560,7 @@
 	}
 
 	function wizardShow() {
-		problem('');
+		problem(signedIn ? '' : 'Sign in to the process that runs the servers first: it says which servers can be installed.');
 		var ol = $('steps');
 		ol.textContent = '';
 		STEPS.forEach(function (label, i) {
@@ -577,7 +638,7 @@
 		if (!changed.length) { dl.appendChild(make('dd', 'None: it uses the server’s defaults.')); }
 		changed.forEach(function (s) { dl.appendChild(make('dd', s.label + ' (' + s.key + '): ' + wizard.values[s.key])); });
 		box.appendChild(dl);
-		box.appendChild(make('p', 'Installing keeps these settings. The server is not started: you can look at them and change them afterwards.', 'note'));
+		box.appendChild(make('p', 'Installing keeps these settings and sends them to the process that runs the servers. The server is not started: start it from its page once it is installed.', 'note'));
 	}
 
 	function next() {
@@ -622,7 +683,7 @@
 					var rest = wizard.form.problems(r.data.problems);
 					problem(rest.length ? describeProblems(rest) : 'Some settings can’t be used; they are marked.');
 				} else {
-					throw new Error('The server answered ' + r.status);
+					throw new Error((r.data && r.data.message) || ('The server answered ' + r.status));
 				}
 				$('next').disabled = false;
 			}).catch(function (e) { problem('It could not be installed: ' + e.message); $('next').disabled = false; });
@@ -644,7 +705,7 @@
 			if (r.status !== 200) { throw new Error('The server answered ' + r.status); }
 			var s = r.data;
 			$('setupTitle').textContent = s.name;
-			$('setupState').textContent = labelOf(s.kind) + ' — installed, not started. Starting and stopping come with the service that runs the servers.';
+			showState(s);
 			var box = $('setupForm');
 			var nameLabel = make('label', 'Name');
 			nameLabel.setAttribute('for', 'setupName');
@@ -660,8 +721,9 @@
 			nameWrap.appendChild(nameBad);
 			box.appendChild(nameWrap);
 			if (!s.server) {
-				box.appendChild(make('p', 'This kind of server (' + s.kind + ') is not on this application’s class path, so its settings can’t be shown.', 'problem'));
+				box.appendChild(make('p', (s.unavailable || ('The process that runs the servers has no ' + s.kind)) + ', so the settings can’t be shown or changed.', 'problem'));
 				$('save').disabled = true;
+				current = { id: id, name: name, nameBad: nameBad, form: null, pick: null, state: s.state };
 				return;
 			}
 			$('save').disabled = false;
@@ -670,8 +732,68 @@
 			var form = settingsForm(s.server.settings, s.values, {
 				inherited: s.inherited, groupName: s.group ? s.group.name : '' });
 			box.appendChild(form.element);
-			current = { id: id, name: name, nameBad: nameBad, form: form, pick: pick };
+			current = { id: id, name: name, nameBad: nameBad, form: form, pick: pick, state: s.state };
 		}).catch(function (e) { problem('That server could not be read: ' + e.message); });
+	}
+
+	// the state of the installed server on view, its ports, and the buttons that fit its state
+	function showState(s) {
+		var st = s.state;
+		var line = labelOf(s.kind);
+		var box = $('setupListeners');
+		box.textContent = '';
+		$('setupControls').hidden = !st;
+		if (!st) {
+			line += ' \u2014 ' + (signedIn ? 'the process that runs the servers does not have it yet; Start or Save sends it.' : 'its state is not known until you sign in to the process that runs the servers.');
+			$('setupState').textContent = line;
+			if (signedIn) { $('setupControls').hidden = false; $('stop').disabled = true; $('restart').disabled = true; $('turn').disabled = true; $('start').disabled = false; }
+			return;
+		}
+		var words = { RUNNING: 'Running', STOPPED: 'Stopped', OFF: 'Off', FAILED: 'Failed' };
+		line += ' \u2014 ' + (words[st.state] || st.state);
+		if (st.state === 'RUNNING') { line += ', ' + st.connections + ' connection' + (st.connections === 1 ? '' : 's'); }
+		if (st.error) { line += ': ' + st.error; }
+		if (st.restartNeeded) { line += '. The settings saved since it started apply when it is restarted.'; }
+		$('setupState').textContent = line;
+		var running = st.state === 'RUNNING';
+		$('start').disabled = running || st.state === 'OFF';
+		$('stop').disabled = !running;
+		$('restart').disabled = !running;
+		$('turn').disabled = false;
+		$('turn').textContent = st.on ? 'Turn off' : 'Turn on';
+		if (running && st.listeners.length) {
+			var t = make('table', null, 'list');
+			var head = make('tr');
+			['Port', 'Address', 'Secure', 'Connections', ''].forEach(function (x) { head.appendChild(make('th', x)); });
+			t.appendChild(head);
+			st.listeners.forEach(function (l) {
+				var row = make('tr');
+				row.appendChild(make('td', l.name + ' \u2014 ' + l.port));
+				row.appendChild(make('td', l.address || 'all'));
+				row.appendChild(make('td', l.secure ? 'yes' : 'no'));
+				row.appendChild(make('td', l.connections + (l.maxConnections > 0 ? ' of ' + l.maxConnections : '')));
+				row.appendChild(make('td', l.open ? '' : 'not open'));
+				t.appendChild(row);
+			});
+			box.appendChild(t);
+		}
+	}
+
+	function control(what) {
+		if (!current) { return; }
+		flash('');
+		problem('');
+		api('POST', 'setups/' + encodeURIComponent(current.id) + '/' + what).then(function (r) {
+			if (r.status === 200 || r.status === 409) {
+				if (r.status === 409) { problem(r.data.message); }
+				// shown again, from what the process says now
+				var again = current.id;
+				setup(again);
+				if (r.status === 200) { flash('Done.'); }
+				return;
+			}
+			throw new Error((r.data && r.data.message) || ('The server answered ' + r.status));
+		}).catch(function (e) { problem('It could not be done: ' + e.message); });
 	}
 
 	function save() {
@@ -696,7 +818,7 @@
 				});
 				problem('Some settings can’t be used; they are marked.');
 			} else {
-				throw new Error('The server answered ' + r.status);
+				throw new Error((r.data && r.data.message) || ('The server answered ' + r.status));
 			}
 		}).catch(function (e) { problem('It could not be saved: ' + e.message); $('save').disabled = false; });
 	}
@@ -772,7 +894,7 @@
 				});
 				if (!rest.length) { problem('Some settings can\u2019t be used; they are marked.'); }
 			} else {
-				throw new Error('The server answered ' + r.status);
+				throw new Error((r.data && r.data.message) || ('The server answered ' + r.status));
 			}
 		}).catch(function (e) { problem('It could not be saved: ' + e.message); $('saveGroup').disabled = false; });
 	}
@@ -784,7 +906,8 @@
 		flash('');
 		problem('');
 		api('DELETE', 'setups/' + encodeURIComponent(current.id)).then(function (r) {
-			if (r.status !== 204) { throw new Error('The server answered ' + r.status); }
+			if (r.status === 409) { problem(r.data.message); return; }
+			if (r.status !== 204) { throw new Error((r.data && r.data.message) || ('The server answered ' + r.status)); }
 			location.hash = '#/';
 			flash(name + ' is deleted.');
 		}).catch(function (e) { problem('It could not be deleted: ' + e.message); });
@@ -834,6 +957,13 @@
 	$('next').addEventListener('click', next);
 	$('back').addEventListener('click', back);
 	$('save').addEventListener('click', save);
+	$('start').addEventListener('click', function () { control('start'); });
+	$('stop').addEventListener('click', function () { control('stop'); });
+	$('restart').addEventListener('click', function () { control('restart'); });
+	$('turn').addEventListener('click', function () { control(current && current.state && current.state.on === false ? 'on' : 'off'); });
+	$('signin').addEventListener('click', signIn);
+	$('signout').addEventListener('click', signOut);
+	$('password').addEventListener('keydown', function (e) { if (e.key === 'Enter') { signIn(); } });
 	$('saveGroup').addEventListener('click', saveGroup);
 	$('deleteSetup').addEventListener('click', deleteSetup);
 	$('deleteGroup').addEventListener('click', deleteGroup);
@@ -855,14 +985,10 @@
 		$('look').appendChild(ParleyLook.button());
 	});
 
-	api('GET', 'servers').then(function (r) {
-		if (r.status !== 200) { throw new Error('The server answered ' + r.status); }
-		servers = r.data.servers;
-		fillServers();
-		route();
-	}).catch(function (e) {
+	refreshManager().then(function (ok) { return ok ? loadServers() : null; }).then(route).catch(function (e) {
 		$('server').textContent = '';
 		$('server').appendChild(new Option('Unavailable', ''));
 		problem('The list of servers could not be read: ' + e.message);
+		route();
 	});
 })();

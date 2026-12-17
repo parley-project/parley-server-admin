@@ -19,6 +19,23 @@
 	<p id="problem" class="problem" hidden></p>
 	<p id="flash" class="flash" hidden></p>
 
+	<!-- the process that runs the servers: who is signed in to it -->
+	<section id="manager" class="card" hidden>
+		<p id="managerNote" class="note"></p>
+		<div id="signinForm">
+			<label for="user">Parley user</label>
+			<input id="user" type="text" autocomplete="username">
+			<label for="password">Password</label>
+			<input id="password" type="password" autocomplete="current-password">
+			<p class="actions">
+				<button id="signin" type="button">Sign in</button>
+			</p>
+		</div>
+		<p id="signedIn" class="actions" hidden>
+			<button id="signout" type="button">Sign out</button>
+		</p>
+	</section>
+
 	<!-- what is installed -->
 	<section id="home" class="card" hidden>
 		<h2>Installed servers</h2>
@@ -77,6 +94,13 @@
 	<section id="setup" class="card" hidden>
 		<h2 id="setupTitle"></h2>
 		<p id="setupState" class="note"></p>
+		<div id="setupListeners"></div>
+		<p id="setupControls" class="actions" hidden>
+			<button id="start" type="button">Start</button>
+			<button id="stop" type="button">Stop</button>
+			<button id="restart" type="button">Restart</button>
+			<button id="turn" type="button">Turn off</button>
+		</p>
 		<div id="setupForm"></div>
 		<p class="actions">
 			<button id="save" type="button">Save</button>

@@ -2,6 +2,14 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Changed (2026-12-16: the servers are run by their own process)
+
+- **The types of server and their settings no longer come from the war's class path: they come from the process that runs the servers** (`ServerManagerMain` in parley-net), over JMX on the loopback address (`parley.admin.managerPort`, default 9020; a context parameter or system property). The war needs no server jars for this. `ServerList`, `ServerEntry`, `ServiceServerList` and `ServerDescription` are gone: `ServerModel` is what the process says about one type, `ManagerAccess` / `JmxManagerAccess` reach the process.
+- **Sign in**: the page asks for a Parley user account (`POST api/manager/signin`; `GET api/manager` says who is signed in). The account must hold the `parley-admin` permission in the user registry the process uses. The password is not kept; the session holds the connection.
+- **Start, Stop, Restart, Turn on, Turn off** on a server's page (`POST api/setups/<uuid>/<start|stop|restart|on|off>`), with the state, the ports and their connections, and "restart to apply" for settings saved since it started. The state is in the list too.
+- What is saved is sent to the process (a new server, a changed server, and each member of a group whose shared settings changed), the group's values merged into the server's own. What the process refuses is not saved. Deleting a server deletes it in the process too, and is refused (409) while it runs.
+- Without the process, what is installed is still listed and the page says why nothing else can be done (401 to sign in, 503 when it can't be reached).
+
 ### Added (2026-12-16: records)
 
 - A setting a server describes as a list of records (parley-core `SettingType.RECORDS`, for example IRC's links) is shown as a table with Add, Edit and Remove, built from the fields the server describes, and is saved with Save like any other setting. The admin names nothing about IRC. A value in an older form (no `=`) is shown as it is, and adding or changing a record replaces it. `GET api/servers/<id>` gives each setting's `fields` for a list of records.

@@ -1,6 +1,7 @@
 package us.bringardner.parley.server.admin.web;
 
 import java.io.IOException;
+import java.lang.reflect.UndeclaredThrowableException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -9,42 +10,53 @@ import java.util.Set;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import us.bringardner.parley.core.setting.SettingProblem;
-import us.bringardner.parley.net.server.ParleyServer;
+import us.bringardner.parley.net.server.ServerManagerMBean;
+import us.bringardner.parley.net.server.ServerManagerMBean.ProblemInfo;
+import us.bringardner.parley.net.server.ServerManagerMBean.ServerTypeInfo;
+import us.bringardner.parley.net.server.ServerManagerMBean.SetupInfo;
 import us.bringardner.parley.server.admin.Group;
-import us.bringardner.parley.server.admin.ServerDescription;
-import us.bringardner.parley.server.admin.ServerEntry;
-import us.bringardner.parley.server.admin.ServerList;
+import us.bringardner.parley.server.admin.ManagerAccess;
+import us.bringardner.parley.server.admin.ManagerException;
+import us.bringardner.parley.server.admin.ServerModel;
 import us.bringardner.parley.server.admin.Setup;
 import us.bringardner.parley.server.admin.SetupStore;
 
 /**
- * The JSON the page uses, under {@code /api/}. The admin knows nothing about a server except what the server says: the
- * settings come from a server of that kind that is made and not started.
+ * The JSON the page uses, under {@code /api/}. The admin knows nothing about a server except what the process that runs
+ * the servers says (see {@link ManagerAccess}): the types of server, their settings, and whether a set of values can be
+ * used all come from it, and the admin keeps the settings of what is installed and sends them there.
  * <ul>
+ * <li>{@code GET manager}: {@code {"signedIn":true}} or {@code {"signedIn":false,"status","message"}}</li>
+ * <li>{@code POST manager/signin}, body {@code {"user","password"}}: 200, or 401 or 503 with {@code {"message"}}
+ * ({@code POST manager/signout} forgets it)</li>
  * <li>{@code GET servers}: {@code {"servers":[{"id","label","description"}]}}</li>
  * <li>{@code GET servers/<id>}: the server and its settings, {@code {"id","label","description","settings":[...]}}</li>
  * <li>{@code POST servers/<id>/check}, body {@code {"group","settings":{name:value}}}: {@code {"problems":[{"key","message"}]}}</li>
- * <li>{@code GET setups}: what is installed, {@code {"setups":[{"id","kind","name","group","groupName"}]}}</li>
+ * <li>{@code GET setups}: what is installed, {@code {"setups":[{"id","kind","name","group","groupName","state","on",
+ * "restartNeeded"}]}}, the last three only while the process can be reached</li>
  * <li>{@code POST setups}, body {@code {"kind","name","group","settings"}}: installs; 201 with {@code {"id"}}, or 422
  * with {@code {"problems"}}</li>
  * <li>{@code GET setups/<uuid>}: {@code {"id","kind","name","group":{"id","name"}|null,"values":{...},
- * "inherited":{full name: the group's value},"server":{...as servers/<id>}}}</li>
+ * "inherited":{full name: the group's value},"server":{...as servers/<id>},"state":{...}|null}}</li>
  * <li>{@code PUT setups/<uuid>}, body {@code {"name","group","settings"}}: changes them; 200, or 422</li>
+ * <li>{@code POST setups/<uuid>/<start|stop|restart|on|off>}: 200 with the new {@code state}, or 409 with
+ * {@code {"message"}}</li>
  * <li>{@code GET groups}: {@code {"groups":[{"id","name","members"}]}}</li>
  * <li>{@code POST groups}, body {@code {"name","settings"}}: 201 with {@code {"id"}}, or 422</li>
  * <li>{@code GET groups/<uuid>}: {@code {"id","name","values":{bare key:value},"members":[{"id","name","kind"}],
  * "settings":[...]}}, the settings being the ones the members' servers have, each once, with the members it applies
  * to</li>
- * <li>{@code DELETE setups/<uuid>}: 204, or 404</li>
+ * <li>{@code DELETE setups/<uuid>}: 204, 404, or 409 while its server is running</li>
  * <li>{@code DELETE groups/<uuid>}: 204, 404, or 409 with {@code {"message","members":[names]}} while servers are
  * still in the group</li>
  * <li>{@code PUT groups/<uuid>}, body {@code {"name","settings"}}: the shared settings are checked by each member's
- * server; 200, or 422. Without {@code settings} it only renames.</li>
+ * server and sent to it; 200, or 422. Without {@code settings} it only renames.</li>
  * </ul>
+ * What needs the process answers 401 (sign in) or 503 (can't be reached) with {@code {"message"}} while it can't be used.
  */
 public class ApiServlet extends HttpServlet {
 
@@ -52,18 +64,59 @@ public class ApiServlet extends HttpServlet {
 	private static final ObjectMapper JSON = new ObjectMapper();
 
 	@Override
-	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws IOException {
+	protected void service(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
+		try {
+			super.service(req, res);
+		} catch (ManagerException e) {
+			send(res, e.getStatus(), Map.of("message", e.getMessage()));
+		} catch (UndeclaredThrowableException e) {
+			lost(req, res, e);
+		} catch (RuntimeException e) {
+			if (isConnection(e)) {
+				lost(req, res, e);
+			} else {
+				throw e;
+			}
+		}
+	}
+
+	/** the process went away after the person signed in: the sign in is no use any more */
+	private void lost(HttpServletRequest req, HttpServletResponse res, Throwable e) throws IOException {
+		access().signOut(req.getSession(true));
+		send(res, 503, Map.of("message", "The process that runs the servers can't be reached: " + e.getCause()));
+	}
+
+	private static boolean isConnection(Throwable e) {
+		for (Throwable t = e; t != null; t = t.getCause()) {
+			if (t instanceof IOException) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	@Override
+	protected void doGet(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
 		String[] p = path(req);
-		if (p.length == 1 && p[0].equals("servers")) {
-			servers(res);
+		if (p.length == 1 && p[0].equals("manager")) {
+			try {
+				access().manager(req.getSession(true));
+				send(res, 200, Map.of("signedIn", true));
+			} catch (ManagerException e) {
+				send(res, 200, Map.of("signedIn", false, "status", e.getStatus(), "message", e.getMessage()));
+			}
+		} else if (p.length == 1 && p[0].equals("servers")) {
+			servers(res, manager(req));
 		} else if (p.length == 2 && p[0].equals("servers")) {
-			ServerEntry e = list().find(p[1]);
+			ServerModel e = ServerModel.of(manager(req), p[1]);
 			if (e == null) {
 				res.sendError(404);
 			} else {
 				send(res, 200, describe(e));
 			}
 		} else if (p.length == 1 && p[0].equals("setups")) {
+			// what is installed is known without the process; its state only while it can be reached
+			Map<String, SetupInfo> states = states(req);
 			List<Map<String, Object>> setups = new ArrayList<>();
 			for (Setup s : store().list()) {
 				Map<String, Object> m = new LinkedHashMap<>();
@@ -73,11 +126,17 @@ public class ApiServlet extends HttpServlet {
 				m.put("name", s.getName());
 				m.put("group", g == null ? "" : g.getId());
 				m.put("groupName", g == null ? "" : g.getName());
+				SetupInfo info = states.get(s.getId());
+				if (info != null) {
+					m.put("state", info.getState());
+					m.put("on", info.isOn());
+					m.put("restartNeeded", info.isRestartNeeded());
+				}
 				setups.add(m);
 			}
 			send(res, 200, Map.of("setups", setups, "location", store().getLocation()));
 		} else if (p.length == 2 && p[0].equals("setups")) {
-			setup(res, p[1]);
+			setup(req, res, p[1]);
 		} else if (p.length == 1 && p[0].equals("groups")) {
 			List<Map<String, Object>> groups = new ArrayList<>();
 			List<Setup> all = store().list();
@@ -90,28 +149,38 @@ public class ApiServlet extends HttpServlet {
 			}
 			send(res, 200, Map.of("groups", groups));
 		} else if (p.length == 2 && p[0].equals("groups")) {
-			group(res, p[1]);
+			group(req, res, p[1]);
 		} else {
 			res.sendError(404);
 		}
 	}
 
 	@Override
-	protected void doPost(HttpServletRequest req, HttpServletResponse res) throws IOException {
+	protected void doPost(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
 		String[] p = path(req);
-		if (p.length == 3 && p[0].equals("servers") && p[2].equals("check")) {
-			ServerEntry e = list().find(p[1]);
+		if (p.length == 2 && p[0].equals("manager") && p[1].equals("signin")) {
+			Map<String, Object> body = body(req);
+			access().signIn(req.getSession(true), text(body.get("user")), text(body.get("password")));
+			send(res, 200, Map.of("signedIn", true));
+		} else if (p.length == 2 && p[0].equals("manager") && p[1].equals("signout")) {
+			access().signOut(req.getSession(true));
+			send(res, 200, Map.of("signedIn", false));
+		} else if (p.length == 3 && p[0].equals("servers") && p[2].equals("check")) {
+			ServerModel e = ServerModel.of(manager(req), p[1]);
 			if (e == null) {
 				res.sendError(404);
 				return;
 			}
 			Map<String, Object> body = body(req);
 			send(res, 200, Map.of("problems", problems(e, null, values(body), groupValues(text(body.get("group"))))));
+		} else if (p.length == 3 && p[0].equals("setups")) {
+			action(req, res, p[1], p[2]);
 		} else if (p.length == 1 && p[0].equals("setups")) {
+			ServerManagerMBean m = manager(req);
 			Map<String, Object> body = body(req);
-			ServerEntry e = list().find(text(body.get("kind")));
+			ServerModel e = ServerModel.of(m, text(body.get("kind")));
 			if (e == null) {
-				res.sendError(404, "That kind of server is not installed here");
+				res.sendError(404, "That type of server is not available in the process that runs the servers");
 				return;
 			}
 			String name = text(body.get("name"));
@@ -123,6 +192,18 @@ public class ApiServlet extends HttpServlet {
 				return;
 			}
 			Setup s = store().create(e.getId(), name.trim(), groupId, kept(e, values, groupValues(groupId)));
+			try {
+				List<Map<String, String>> refused = push(m, e, s, groupValues(groupId));
+				if (!refused.isEmpty()) {
+					store().delete(s.getId());
+					send(res, 422, Map.of("problems", refused));
+					return;
+				}
+			} catch (RuntimeException ex) {
+				// not in the process, so not installed here either
+				store().delete(s.getId());
+				throw ex;
+			}
 			send(res, 201, Map.of("id", s.getId()));
 		} else if (p.length == 1 && p[0].equals("groups")) {
 			Map<String, Object> body = body(req);
@@ -139,13 +220,24 @@ public class ApiServlet extends HttpServlet {
 	}
 
 	@Override
-	protected void doDelete(HttpServletRequest req, HttpServletResponse res) throws IOException {
+	protected void doDelete(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
 		String[] p = path(req);
 		if (p.length == 2 && p[0].equals("setups")) {
-			if (!store().delete(p[1])) {
+			if (store().get(p[1]) == null) {
 				res.sendError(404);
 				return;
 			}
+			// the process lets it go first: a set-up that is running can't be deleted
+			ServerManagerMBean m = manager(req);
+			if (known(m, p[1])) {
+				try {
+					m.delete(p[1]);
+				} catch (IllegalStateException e) {
+					send(res, 409, Map.of("message", e.getMessage()));
+					return;
+				}
+			}
+			store().delete(p[1]);
 		} else if (p.length == 2 && p[0].equals("groups")) {
 			try {
 				if (!store().deleteGroup(p[1])) {
@@ -170,11 +262,16 @@ public class ApiServlet extends HttpServlet {
 	}
 
 	@Override
-	protected void doPut(HttpServletRequest req, HttpServletResponse res) throws IOException {
+	protected void doPut(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
 		String[] p = path(req);
 		if (p.length == 2 && p[0].equals("setups")) {
 			Setup current = store().get(p[1]);
-			ServerEntry e = current == null ? null : list().find(current.getKind());
+			if (current == null) {
+				res.sendError(404);
+				return;
+			}
+			ServerManagerMBean m = manager(req);
+			ServerModel e = ServerModel.of(m, current.getKind());
 			if (e == null) {
 				res.sendError(404);
 				return;
@@ -188,7 +285,15 @@ public class ApiServlet extends HttpServlet {
 				send(res, 422, Map.of("problems", problems));
 				return;
 			}
-			store().update(current.getId(), name.trim(), groupId, kept(e, values, groupValues(groupId)));
+			Setup changed = new Setup(current.getId(), current.getKind(), name.trim(), groupId,
+					kept(e, values, groupValues(groupId)));
+			// the process first: what it refuses is not saved
+			List<Map<String, String>> refused = push(m, e, changed, groupValues(groupId));
+			if (!refused.isEmpty()) {
+				send(res, 422, Map.of("problems", refused));
+				return;
+			}
+			store().update(changed.getId(), changed.getName(), groupId, changed.getValues());
 			send(res, 200, Map.of("id", current.getId()));
 		} else if (p.length == 2 && p[0].equals("groups")) {
 			Group current = store().getGroup(p[1]);
@@ -200,7 +305,8 @@ public class ApiServlet extends HttpServlet {
 			String name = text(body.get("name"));
 			// a body with no settings only renames: the shared settings stay as they are
 			Map<String, String> shared = new LinkedHashMap<>();
-			if (body.containsKey("settings")) {
+			boolean settingsGiven = body.containsKey("settings");
+			if (settingsGiven) {
 				values(body).forEach((k, v) -> {
 					if (!v.trim().isEmpty()) {
 						shared.put(k, v.trim());
@@ -209,9 +315,29 @@ public class ApiServlet extends HttpServlet {
 			} else {
 				shared.putAll(current.getValues());
 			}
-			List<Map<String, String>> problems = groupProblems(current, name, shared);
-			if (!problems.isEmpty()) {
-				send(res, 422, Map.of("problems", problems));
+			if (settingsGiven) {
+				ServerManagerMBean m = manager(req);
+				List<Map<String, String>> problems = groupProblems(m, current, name, shared);
+				if (!problems.isEmpty()) {
+					send(res, 422, Map.of("problems", problems));
+					return;
+				}
+				// each member gets what it now has, before the group is saved
+				for (Setup s : store().list()) {
+					if (!s.getGroup().equals(current.getId())) {
+						continue;
+					}
+					ServerModel e = ServerModel.of(m, s.getKind());
+					if (e != null) {
+						List<Map<String, String>> refused = push(m, e, s, shared);
+						if (!refused.isEmpty()) {
+							send(res, 422, Map.of("problems", refused));
+							return;
+						}
+					}
+				}
+			} else if (name.trim().isEmpty()) {
+				send(res, 422, Map.of("problems", List.of(Map.of("key", "name", "message", "needs a name"))));
 				return;
 			}
 			store().updateGroup(current.getId(), name.trim(), shared);
@@ -221,7 +347,127 @@ public class ApiServlet extends HttpServlet {
 		}
 	}
 
-	private void setup(HttpServletResponse res, String id) throws IOException {
+	// ---------------------------------------------------------------- the process
+
+	/** @return whether the process has a set-up with that id */
+	private static boolean known(ServerManagerMBean m, String id) {
+		for (SetupInfo i : m.setups()) {
+			if (i.getId().equals(id)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Send a set-up to the process, as it is now: the group's settings with its own on top. The process makes it, or
+	 * changes it if it has it.
+	 *
+	 * @return what the process refuses, empty if it kept it
+	 */
+	private List<Map<String, String>> push(ServerManagerMBean m, ServerModel model, Setup s, Map<String, String> shared) {
+		Map<String, String> merged = model.layered(shared, s.getValues());
+		List<ProblemInfo> refused = known(m, s.getId()) ? m.change(s.getId(), s.getName(), merged)
+				: m.create(s.getId(), s.getKind(), s.getName(), merged);
+		List<Map<String, String>> ret = new ArrayList<>();
+		for (ProblemInfo p : refused) {
+			ret.add(Map.of("key", p.getKey(), "message", p.getMessage()));
+		}
+		return ret;
+	}
+
+	/** the state of what the process has, by id; nothing when the person is not signed in or it can't be reached */
+	private Map<String, SetupInfo> states(HttpServletRequest req) {
+		Map<String, SetupInfo> ret = new LinkedHashMap<>();
+		try {
+			for (SetupInfo i : access().manager(req.getSession(true)).setups()) {
+				ret.put(i.getId(), i);
+			}
+		} catch (ManagerException e) {
+			// shown without
+		} catch (RuntimeException e) {
+			if (!isConnection(e)) {
+				throw e;
+			}
+			access().signOut(req.getSession(true));
+		}
+		return ret;
+	}
+
+	private static Map<String, Object> state(SetupInfo i) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("state", i.getState());
+		m.put("on", i.isOn());
+		m.put("error", i.getError());
+		m.put("started", i.getStarted());
+		m.put("connections", i.getConnections());
+		m.put("restartNeeded", i.isRestartNeeded());
+		List<Map<String, Object>> listeners = new ArrayList<>();
+		i.getListeners().forEach(l -> {
+			Map<String, Object> lm = new LinkedHashMap<>();
+			lm.put("name", l.getName());
+			lm.put("address", l.getAddress());
+			lm.put("port", l.getPort());
+			lm.put("secure", l.isSecure());
+			lm.put("open", l.isOpen());
+			lm.put("maxConnections", l.getMaxConnections());
+			lm.put("connections", l.getConnections());
+			listeners.add(lm);
+		});
+		m.put("listeners", listeners);
+		return m;
+	}
+
+	/** start, stop, restart, on or off for one installed server */
+	private void action(HttpServletRequest req, HttpServletResponse res, String id, String what)
+			throws IOException, ManagerException {
+		Setup s = store().get(id);
+		if (s == null || !List.of("start", "stop", "restart", "on", "off").contains(what)) {
+			res.sendError(404);
+			return;
+		}
+		ServerManagerMBean m = manager(req);
+		ServerModel e = ServerModel.of(m, s.getKind());
+		if (e == null) {
+			send(res, 409, Map.of("message", "The process that runs the servers has no " + s.getKind()));
+			return;
+		}
+		if (!known(m, id)) {
+			// installed before the process had it: it is sent now
+			List<Map<String, String>> refused = push(m, e, s, groupValues(s.getGroup()));
+			if (!refused.isEmpty()) {
+				send(res, 422, Map.of("problems", refused));
+				return;
+			}
+		}
+		try {
+			switch (what) {
+			case "start":
+				m.start(id);
+				break;
+			case "stop":
+				m.stop(id);
+				break;
+			case "restart":
+				m.restart(id);
+				break;
+			case "on":
+				m.turnOn(id);
+				break;
+			default:
+				m.turnOff(id);
+				break;
+			}
+		} catch (IllegalStateException ex) {
+			send(res, 409, Map.of("message", ex.getMessage(), "state", state(m.setup(id))));
+			return;
+		}
+		send(res, 200, Map.of("state", state(m.setup(id))));
+	}
+
+	// ---------------------------------------------------------------- the pages' data
+
+	private void setup(HttpServletRequest req, HttpServletResponse res, String id) throws IOException {
 		Setup s = store().get(id);
 		if (s == null) {
 			res.sendError(404);
@@ -234,18 +480,31 @@ public class ApiServlet extends HttpServlet {
 		Group g = store().getGroup(s.getGroup());
 		m.put("group", g == null ? null : Map.of("id", g.getId(), "name", g.getName()));
 		m.put("values", s.getValues());
-		ServerEntry e = list().find(s.getKind());
-		// a kind that is no longer on the class path can still be listed, but not described
+		Map<String, SetupInfo> states = states(req);
+		m.put("state", states.containsKey(id) ? state(states.get(id)) : null);
+		// without the process the settings can't be described, but the page can still say so
+		ServerModel e = null;
+		String unavailable = null;
+		try {
+			e = ServerModel.of(manager(req), s.getKind());
+			if (e == null) {
+				unavailable = "The process that runs the servers has no " + s.getKind();
+			}
+		} catch (ManagerException ex) {
+			unavailable = ex.getMessage();
+			m.put("needsLogin", ex.getStatus() == 401);
+		}
 		m.put("server", e == null ? null : describe(e));
+		m.put("unavailable", unavailable);
 		Map<String, String> inherited = new LinkedHashMap<>();
 		if (e != null && g != null) {
-			ServerDescription.layered(e.newServer(), g.getValues(), Map.of()).forEach(inherited::put);
+			e.layered(g.getValues(), Map.of()).forEach(inherited::put);
 		}
 		m.put("inherited", inherited);
 		send(res, 200, m);
 	}
 
-	private void group(HttpServletResponse res, String id) throws IOException {
+	private void group(HttpServletRequest req, HttpServletResponse res, String id) throws IOException, ManagerException {
 		Group g = store().getGroup(id);
 		if (g == null) {
 			res.sendError(404);
@@ -254,16 +513,20 @@ public class ApiServlet extends HttpServlet {
 		List<Map<String, Object>> members = new ArrayList<>();
 		// the settings the members' servers have, each once, with the members it applies to
 		Map<String, Map<String, Object>> shared = new LinkedHashMap<>();
+		ServerManagerMBean manager = null;
 		for (Setup s : store().list()) {
 			if (!s.getGroup().equals(id)) {
 				continue;
 			}
 			members.add(new LinkedHashMap<>(Map.of("id", s.getId(), "name", s.getName(), "kind", s.getKind())));
-			ServerEntry e = list().find(s.getKind());
+			if (manager == null) {
+				manager = manager(req);
+			}
+			ServerModel e = ServerModel.of(manager, s.getKind());
 			if (e == null) {
 				continue;
 			}
-			for (Map<String, Object> d : ServerDescription.settings(e.newServer())) {
+			for (Map<String, Object> d : e.settings()) {
 				String bare = (String) d.get("name");
 				Map<String, Object> m = shared.get(bare);
 				if (m == null) {
@@ -292,54 +555,49 @@ public class ApiServlet extends HttpServlet {
 		send(res, 200, out);
 	}
 
-	private void servers(HttpServletResponse res) throws IOException {
+	private void servers(HttpServletResponse res, ServerManagerMBean m) throws IOException {
 		List<Map<String, String>> servers = new ArrayList<>();
-		for (ServerEntry e : list().list()) {
-			Map<String, String> m = new LinkedHashMap<>();
-			m.put("id", e.getId());
-			m.put("label", e.getLabel());
-			m.put("description", e.getDescription());
-			servers.add(m);
+		for (ServerTypeInfo t : m.serverTypes()) {
+			Map<String, String> map = new LinkedHashMap<>();
+			map.put("id", t.getId());
+			map.put("label", t.getLabel());
+			map.put("description", t.getDescription());
+			servers.add(map);
 		}
 		send(res, 200, Map.of("servers", servers));
 	}
 
-	private Map<String, Object> describe(ServerEntry e) {
+	private Map<String, Object> describe(ServerModel e) {
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("id", e.getId());
 		m.put("label", e.getLabel());
 		m.put("description", e.getDescription());
-		m.put("settings", ServerDescription.settings(e.newServer()));
+		m.put("settings", e.settings());
 		return m;
 	}
 
 	/** what is wrong with a name and a set of values, by setting; the server says what is wrong with its own settings */
-	private List<Map<String, String>> problems(ServerEntry e, String name, Map<String, String> values) {
-		return problems(e, name, values, Map.of());
-	}
-
-	private List<Map<String, String>> problems(ServerEntry e, String name, Map<String, String> values,
+	private List<Map<String, String>> problems(ServerModel e, String name, Map<String, String> values,
 			Map<String, String> shared) {
 		List<Map<String, String>> ret = new ArrayList<>();
 		if (name != null && name.trim().isEmpty()) {
 			ret.add(Map.of("key", "name", "message", "needs a name"));
 		}
-		ParleyServer server = e.newServer();
-		Set<String> known = ServerDescription.bareKeys(server).keySet();
+		java.util.Set<String> known = e.bareKeys().keySet();
 		for (String key : values.keySet()) {
 			if (!known.contains(key)) {
 				ret.add(Map.of("key", key, "message", "is not a setting of " + e.getLabel()));
 			}
 		}
 		// what the server will have: the group's shared settings with its own on top
-		for (SettingProblem p : server.validateSettings(ServerDescription.layered(server, shared, values))) {
+		for (ProblemInfo p : e.validate(e.layered(shared, values))) {
 			boolean fromGroup = !values.containsKey(p.getKey());
 			ret.add(Map.of("key", p.getKey(), "message", p.getMessage() + (fromGroup ? " (it comes from the group)" : "")));
 		}
 		return ret;
 	}
 
-	private List<Map<String, String>> setupProblems(ServerEntry e, String name, String groupId, Map<String, String> values) {
+	private List<Map<String, String>> setupProblems(ServerModel e, String name, String groupId, Map<String, String> values) {
 		if (!groupId.isEmpty() && store().getGroup(groupId) == null) {
 			return List.of(Map.of("key", "group", "message", "is not a group"));
 		}
@@ -347,26 +605,25 @@ public class ApiServlet extends HttpServlet {
 	}
 
 	/** what is wrong with a group's name and shared settings: each member's server checks what it would get */
-	private List<Map<String, String>> groupProblems(Group group, String name, Map<String, String> shared) {
+	private List<Map<String, String>> groupProblems(ServerManagerMBean m, Group group, String name, Map<String, String> shared) {
 		List<Map<String, String>> ret = new ArrayList<>();
 		if (name.trim().isEmpty()) {
 			ret.add(Map.of("key", "name", "message", "needs a name"));
 		}
-		Set<String> offered = new java.util.HashSet<>();
+		java.util.Set<String> offered = new java.util.HashSet<>();
 		List<String> reported = new ArrayList<>();
 		for (Setup s : store().list()) {
 			if (!s.getGroup().equals(group.getId())) {
 				continue;
 			}
-			ServerEntry e = list().find(s.getKind());
+			ServerModel e = ServerModel.of(m, s.getKind());
 			if (e == null) {
 				continue;
 			}
-			ParleyServer server = e.newServer();
-			Map<String, String> bare = ServerDescription.bareKeys(server);
+			Map<String, String> bare = e.bareKeys();
 			offered.addAll(bare.values());
-			Map<String, String> effective = ServerDescription.layered(server, shared, s.getValues());
-			for (SettingProblem p : server.validateSettings(effective)) {
+			Map<String, String> effective = e.layered(shared, s.getValues());
+			for (ProblemInfo p : e.validate(effective)) {
 				// only a problem with a value that comes from the group; a member's own value wins over it
 				String key = bare.get(p.getKey());
 				if (key != null && shared.containsKey(key) && !s.getValues().containsKey(p.getKey())
@@ -390,11 +647,10 @@ public class ApiServlet extends HttpServlet {
 	}
 
 	/** the values that differ from what the server would have anyway: the group's value, else the server's default */
-	private Map<String, String> kept(ServerEntry e, Map<String, String> values, Map<String, String> shared) {
-		ParleyServer server = e.newServer();
-		Map<String, String> bare = ServerDescription.bareKeys(server);
+	private Map<String, String> kept(ServerModel e, Map<String, String> values, Map<String, String> shared) {
+		Map<String, String> bare = e.bareKeys();
 		Map<String, String> baseline = new LinkedHashMap<>();
-		for (Map<String, Object> d : ServerDescription.settings(server)) {
+		for (Map<String, Object> d : e.settings()) {
 			String key = (String) d.get("key");
 			String fromGroup = shared.get(bare.get(key));
 			baseline.put(key, fromGroup != null && !fromGroup.trim().isEmpty() ? fromGroup.trim() : (String) d.get("default"));
@@ -408,9 +664,16 @@ public class ApiServlet extends HttpServlet {
 		return ret;
 	}
 
-	private ServerList list() {
-		Object attribute = getServletContext().getAttribute(ServerList.ATTRIBUTE);
-		return attribute instanceof ServerList ? (ServerList) attribute : () -> List.of();
+	private ServerManagerMBean manager(HttpServletRequest req) throws ManagerException {
+		return access().manager(req.getSession(true));
+	}
+
+	private ManagerAccess access() {
+		Object attribute = getServletContext().getAttribute(ManagerAccess.ATTRIBUTE);
+		if (attribute instanceof ManagerAccess) {
+			return (ManagerAccess) attribute;
+		}
+		throw new IllegalStateException("The application has no way to reach the process that runs the servers");
 	}
 
 	private SetupStore store() {
