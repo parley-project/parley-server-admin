@@ -27,6 +27,7 @@
 			return r.text().then(function (text) {
 				var data = null;
 				try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+				if (r.status === 401 && path.indexOf('manager') !== 0 && signedIn) { signedOut(); }
 				return { status: r.status, data: data };
 			});
 		});
@@ -109,6 +110,19 @@
 			if (r.status !== 200) { throw new Error((r.data && r.data.message) || ('The server answered ' + r.status)); }
 			servers = r.data.servers;
 			fillServers();
+		});
+	}
+
+	// the session ended (it was idle for too long, or the application was reloaded): back to the sign in
+	function signedOut() {
+		signedIn = false;
+		servers = [];
+		fillServers();
+		refreshManager().then(function () {
+			route();
+			if (!signedIn) {
+				$('managerNote').textContent = 'You were signed out, probably because the page was idle for a while. Sign in again.';
+			}
 		});
 	}
 

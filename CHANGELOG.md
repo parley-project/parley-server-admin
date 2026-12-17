@@ -6,6 +6,7 @@
 
 - **The page has the look of Parley Mail Admin**: swing-widgets' themes (Gold, Dark, Light, Copper, Sage, Ocean, Slate, Plum; the choice is kept by the browser), a side with the logo and the links to what is installed and to installing a server, a top bar with the title, the theme and Sign out, panels with a header bar and gradient buttons. The page's own `css/app.css` carries it; `parley-look/look.css` and `look.js` (and their Look and feel dialog) are no longer used here. The pages, their order and the names of their links are the same.
 - **Nothing but the sign in is shown until someone is signed in** (the pages and the links to them were visible before), and an empty list of types of server says why: the process that runs the servers found none on its class path.
+- **A call that is refused because the session ended** (it was idle for the 30 minutes of `session-timeout`, or the application was reloaded) takes the page back to the sign in with a note that says so, where it used to show "The server answered 401".
 
 ### Changed (2026-12-17: the application is deployed with a data store and a user registry, and does nothing without them)
 
