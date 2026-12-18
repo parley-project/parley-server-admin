@@ -419,6 +419,18 @@
 				});
 				return out;
 			},
+			// a setting that must have a value and has none (a group may give it): marked, and the form is not sent;
+			// true when something is missing
+			missing: function () {
+				var list = [];
+				Object.keys(fields).forEach(function (k) {
+					var f = fields[k];
+					if (opts.shared || !f.setting.required || f.input.value.trim() !== '' || inherited[f.setting.key] !== undefined) { return; }
+					list.push({ key: k, message: f.setting.label + ' is required.' });
+				});
+				if (list.length) { this.problems(list); }
+				return list.length > 0;
+			},
 			// show what is wrong, by setting; returns the problems that were not about a setting on the form
 			problems: function (list) {
 				Object.keys(fields).forEach(function (k) {
@@ -546,6 +558,14 @@
 
 	// ---------------------------------------------------------------- what is installed
 
+	// "1 server", "3 servers"
+	function plural(n, word) { return (n || 0) + ' ' + word + (n === 1 ? '' : 's'); }
+
+	// "6667, 6668 (TLS)": every port a server listens on
+	function portsText(ports) {
+		return (ports || []).map(function (p) { return p.port + (p.secure ? ' (TLS)' : ''); }).join(', ');
+	}
+
 	function home() {
 		show('home');
 		var box = $('installed');
@@ -561,7 +581,7 @@
 			groups.forEach(function (g) {
 				var row = make('tr');
 				row.appendChild(make('td', g.name));
-				row.appendChild(make('td', String(g.members)));
+				row.appendChild(make('td', plural(g.members, 'server') + ', ' + plural(g.ports, 'port')));
 				var cell = make('td');
 				var open = make('a', 'Shared settings', 'button');
 				open.href = '#/group/' + encodeURIComponent(g.id);
@@ -580,13 +600,14 @@
 			}
 			var table = make('table', null, 'list');
 			var head = make('tr');
-			['Name', 'Server', 'Group', 'State', ''].forEach(function (h) { head.appendChild(make('th', h)); });
+			['Name', 'Server', 'Group', 'Ports', 'State', ''].forEach(function (h) { head.appendChild(make('th', h)); });
 			table.appendChild(head);
 			r.data.setups.forEach(function (s) {
 				var row = make('tr');
 				row.appendChild(make('td', s.name));
 				row.appendChild(make('td', labelOf(s.kind)));
 				row.appendChild(make('td', s.groupName));
+				row.appendChild(make('td', portsText(s.ports)));
 				row.appendChild(make('td', stateText(s)));
 				var cell = make('td');
 				var open = make('a', 'Settings', 'button');
@@ -653,6 +674,7 @@
 			var check = make('button', 'Check these settings');
 			check.type = 'button';
 			check.addEventListener('click', function () {
+				if (wizard.form.missing()) { problem('Some settings are required; they are marked.'); return; }
 				wizard.values = wizard.form.collect();
 				check.disabled = true;
 				api('POST', 'servers/' + encodeURIComponent(wizard.id) + '/check', { group: wizard.group, settings: wizard.values }).then(function (r) {
@@ -717,6 +739,7 @@
 			wizard.step = 3;
 			wizardShow();
 		} else if (wizard.step === 3) {
+			if (wizard.form.missing()) { problem('Some settings are required; they are marked.'); return; }
 			wizard.values = wizard.form.collect();
 			wizard.step = 4;
 			wizardShow();
@@ -851,6 +874,7 @@
 		problem('');
 		current.nameBad.hidden = true;
 		var form = current.form;
+		if (form.missing()) { problem('Some settings are required; they are marked.'); return; }
 		$('save').disabled = true;
 		api('PUT', 'setups/' + encodeURIComponent(current.id), { name: current.name.value, group: current.pick.value(), settings: form.collect() }).then(function (r) {
 			$('save').disabled = false;

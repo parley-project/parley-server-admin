@@ -44,7 +44,8 @@ import us.bringardner.parley.server.admin.SetupStore;
  * <li>{@code GET servers/<id>}: the server and its settings, {@code {"id","label","description","settings":[...]}}</li>
  * <li>{@code POST servers/<id>/check}, body {@code {"group","settings":{name:value}}}: {@code {"problems":[{"key","message"}]}}</li>
  * <li>{@code GET setups}: what is installed, {@code {"setups":[{"id","kind","name","group","groupName","state","on",
- * "restartNeeded"}]}}, the last three only while the process can be reached</li>
+ * "restartNeeded","ports":[{"port","secure"}]}]}}, the three before ports only while the process can be reached; the ports are
+ * the server's own and its extra ones, as its settings say</li>
  * <li>{@code POST setups}, body {@code {"kind","name","group","settings"}}: installs; 201 with {@code {"id"}}, or 422
  * with {@code {"problems"}}</li>
  * <li>{@code GET setups/<uuid>}: {@code {"id","kind","name","group":{"id","name"}|null,"values":{...},
@@ -52,7 +53,7 @@ import us.bringardner.parley.server.admin.SetupStore;
  * <li>{@code PUT setups/<uuid>}, body {@code {"name","group","settings"}}: changes them; 200, or 422</li>
  * <li>{@code POST setups/<uuid>/<start|stop|restart|on|off>}: 200 with the new {@code state}, or 409 with
  * {@code {"message"}}</li>
- * <li>{@code GET groups}: {@code {"groups":[{"id","name","members"}]}}</li>
+ * <li>{@code GET groups}: {@code {"groups":[{"id","name","members","ports"}]}}, the ports being those of all the members</li>
  * <li>{@code POST groups}, body {@code {"name","settings"}}: 201 with {@code {"id"}}, or 422</li>
  * <li>{@code GET groups/<uuid>}: {@code {"id","name","values":{bare key:value},"members":[{"id","name","kind"}],
  * "settings":[...]}}, the settings being the ones the members' servers have, each once, with the members it applies
@@ -202,6 +203,7 @@ public class ApiServlet extends HttpServlet {
 					m.put("on", info.isOn());
 					m.put("restartNeeded", info.isRestartNeeded());
 				}
+				m.put("ports", portsOf(req, s));
 				setups.add(m);
 			}
 			send(res, 200, Map.of("setups", setups, "location", store().getLocation()));
@@ -214,7 +216,13 @@ public class ApiServlet extends HttpServlet {
 				Map<String, Object> m = new LinkedHashMap<>();
 				m.put("id", g.getId());
 				m.put("name", g.getName());
-				m.put("members", all.stream().filter(s -> s.getGroup().equals(g.getId())).count());
+				List<Setup> members = all.stream().filter(s -> s.getGroup().equals(g.getId())).collect(java.util.stream.Collectors.toList());
+				m.put("members", members.size());
+				int ports = 0;
+				for (Setup s : members) {
+					ports += portsOf(req, s).size();
+				}
+				m.put("ports", ports);
 				groups.add(m);
 			}
 			send(res, 200, Map.of("groups", groups));
@@ -448,7 +456,7 @@ public class ApiServlet extends HttpServlet {
 	 * @return what the process refuses, empty if it kept it
 	 */
 	private List<Map<String, String>> push(ServerManagerMBean m, ServerModel model, Setup s, Map<String, String> shared) {
-		Map<String, String> merged = model.withDataStore(model.layered(shared, s.getValues()), m.dataFolder(s.getId()));
+		Map<String, String> merged = model.layered(shared, s.getValues());
 		List<ProblemInfo> refused = known(m, s.getId()) ? m.change(s.getId(), s.getName(), merged)
 				: m.create(s.getId(), s.getKind(), s.getName(), merged);
 		List<Map<String, String>> ret = new ArrayList<>();
@@ -456,6 +464,12 @@ public class ApiServlet extends HttpServlet {
 			ret.add(Map.of("key", p.getKey(), "message", p.getMessage()));
 		}
 		return ret;
+	}
+
+	/** the ports a set-up listens on as its settings say, the group's included: the server's own and each extra one */
+	private List<Map<String, Object>> portsOf(HttpServletRequest req, Setup s) throws ManagerException {
+		ServerModel model = ServerModel.of(manager(req), s.getKind());
+		return model == null ? new ArrayList<>() : model.ports(model.layered(groupValues(s.getGroup()), s.getValues()));
 	}
 
 	/** the state of what the process has, by id; nothing when the person is not signed in or it can't be reached */
@@ -515,8 +529,7 @@ public class ApiServlet extends HttpServlet {
 			return;
 		}
 		if (!known(m, id) || what.equals("start") || what.equals("restart")) {
-			// installed before the process had it, or about to start: it is sent now, as it is now (the data store
-			// the process gives it included), so a server saved before that is still started with one
+			// installed before the process had it, or about to start: it is sent now, as it is now
 			List<Map<String, String>> refused = push(m, e, s, groupValues(s.getGroup()));
 			if (!refused.isEmpty()) {
 				send(res, 422, Map.of("problems", refused));

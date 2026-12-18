@@ -202,7 +202,7 @@ class WebAppTest {
 		String key = settingEnding(".port").get("key").asText();
 		assertEquals(0, JSON.readTree(get("/api/setups").body()).get("setups").size());
 
-		Response made = send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"Test, one\",\"settings\":{\"" + key + "\":\"4321\"}}");
+		Response made = send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"Test, one\",\"settings\":{\"" + ds() + "\":\"sample\",\"" + key + "\":\"4321\"}}");
 		assertEquals(201, made.statusCode());
 		String id = JSON.readTree(made.body()).get("id").asText();
 		assertEquals(36, id.length(), "the id is a UUID");
@@ -216,7 +216,7 @@ class WebAppTest {
 		assertEquals("4321", one.get("values").get(key).asText());
 		assertTrue(one.get("server").get("settings").size() > 5, "the settings come with it, to show and to change");
 
-		Response changed = send("PUT", "/api/setups/" + id, "{\"name\":\"Renamed\",\"settings\":{\"" + key + "\":\"4400\"}}");
+		Response changed = send("PUT", "/api/setups/" + id, "{\"name\":\"Renamed\",\"settings\":{\"" + ds() + "\":\"sample\",\"" + key + "\":\"4400\"}}");
 		assertEquals(200, changed.statusCode());
 		one = JSON.readTree(get("/api/setups/" + id).body());
 		assertEquals("Renamed", one.get("name").asText());
@@ -229,21 +229,23 @@ class WebAppTest {
 		JsonNode port = settingEnding(".port");
 		String key = port.get("key").asText();
 		String dflt = port.get("default").asText();
-		String id = JSON.readTree(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"d\",\"settings\":{\"" + key + "\":\"" + dflt + "\"}}").body()).get("id").asText();
-		assertEquals(0, JSON.readTree(get("/api/setups/" + id).body()).get("values").size());
+		String id = JSON.readTree(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"d\",\"settings\":{\"" + ds() + "\":\"sample\",\"" + key + "\":\"" + dflt + "\"}}").body()).get("id").asText();
+		JsonNode kept = JSON.readTree(get("/api/setups/" + id).body()).get("values");
+		assertEquals(1, kept.size(), "only the data store, which is not the default");
+		assertFalse(kept.has(key));
 	}
 
 	@Test
 	void nothingIsInstalledWithSettingsTheServerRefuses() throws Exception {
 		String key = settingEnding(".port").get("key").asText();
-		Response r = send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"x\",\"settings\":{\"" + key + "\":\"abc\",\"nonsense\":\"1\"}}");
+		Response r = send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"x\",\"settings\":{\"" + ds() + "\":\"sample\",\"" + key + "\":\"abc\",\"nonsense\":\"1\"}}");
 		assertEquals(422, r.statusCode());
 		JsonNode problems = JSON.readTree(r.body()).get("problems");
 		assertEquals(2, problems.size(), "the refused port and the setting the server does not have: " + r.body());
 		assertEquals(0, JSON.readTree(get("/api/setups").body()).get("setups").size());
-		assertEquals(422, send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"  \",\"settings\":{}}").statusCode(), "a name is needed");
-		assertEquals(404, send("POST", "/api/setups", "{\"kind\":\"NoSuchServer\",\"name\":\"x\",\"settings\":{}}").statusCode());
-		assertEquals(404, send("PUT", "/api/setups/not-there", "{\"name\":\"x\",\"settings\":{}}").statusCode());
+		assertEquals(422, send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"  \",\"settings\":{\"" + ds() + "\":\"sample\"}}").statusCode(), "a name is needed");
+		assertEquals(404, send("POST", "/api/setups", "{\"kind\":\"NoSuchServer\",\"name\":\"x\",\"settings\":{\"" + ds() + "\":\"sample\"}}").statusCode());
+		assertEquals(404, send("PUT", "/api/setups/not-there", "{\"name\":\"x\",\"settings\":{\"" + ds() + "\":\"sample\"}}").statusCode());
 	}
 
 	@Test
@@ -291,8 +293,8 @@ class WebAppTest {
 		assertEquals(0, empty.get("members").size());
 		assertEquals(0, empty.get("settings").size());
 
-		String a = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{}}"));
-		String b = idOf(send("POST", "/api/setups", "{\"kind\":\"IrcServer\",\"name\":\"second\",\"group\":\"" + group + "\",\"settings\":{}}"));
+		String a = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{\"" + ds() + "\":\"sample\"}}"));
+		String b = idOf(send("POST", "/api/setups", "{\"kind\":\"IrcServer\",\"name\":\"second\",\"group\":\"" + group + "\",\"settings\":{\"" + keyOf("IrcServer", ".dataStore") + "\":\"irc\"}}"));
 		assertEquals(2, JSON.readTree(get("/api/groups").body()).get("groups").get(0).get("members").asInt());
 
 		// the settings the members' servers have, each once, with the members it applies to
@@ -316,21 +318,24 @@ class WebAppTest {
 		assertEquals("7000", renamed.get("values").get("port").asText());
 		JsonNode one = JSON.readTree(get("/api/setups/" + a).body());
 		assertEquals("7000", one.get("inherited").get(key).asText());
-		assertEquals(0, one.get("values").size(), "the member keeps nothing of its own");
+		assertEquals(1, one.get("values").size(), "the member keeps only its data store");
+		assertFalse(one.get("values").has(key));
 		assertEquals("Suite two", one.get("group").get("name").asText());
 		assertEquals("7000", JSON.readTree(get("/api/setups/" + b).body()).get("inherited").get("parley.irc.port").asText());
 
 		// a member's own value wins, and a value equal to what the group gives is not kept as its own
-		assertEquals(200, send("PUT", "/api/setups/" + a, "{\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{\"" + key + "\":\"7100\"}}").statusCode());
+		assertEquals(200, send("PUT", "/api/setups/" + a, "{\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{\"" + ds() + "\":\"sample\",\"" + key + "\":\"7100\"}}").statusCode());
 		assertEquals("7100", JSON.readTree(get("/api/setups/" + a).body()).get("values").get(key).asText());
-		assertEquals(200, send("PUT", "/api/setups/" + a, "{\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{\"" + key + "\":\"7000\"}}").statusCode());
-		assertEquals(0, JSON.readTree(get("/api/setups/" + a).body()).get("values").size());
+		assertEquals(200, send("PUT", "/api/setups/" + a, "{\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{\"" + ds() + "\":\"sample\",\"" + key + "\":\"7000\"}}").statusCode());
+		JsonNode same = JSON.readTree(get("/api/setups/" + a).body()).get("values");
+		assertEquals(1, same.size(), "only its data store");
+		assertFalse(same.has(key));
 		// the server's own default is kept when the group gives another one
-		assertEquals(200, send("PUT", "/api/setups/" + a, "{\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{\"" + key + "\":\"" + dflt + "\"}}").statusCode());
+		assertEquals(200, send("PUT", "/api/setups/" + a, "{\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{\"" + ds() + "\":\"sample\",\"" + key + "\":\"" + dflt + "\"}}").statusCode());
 		assertEquals(dflt, JSON.readTree(get("/api/setups/" + a).body()).get("values").get(key).asText());
 
 		// leaving the group gives the server its defaults again
-		assertEquals(200, send("PUT", "/api/setups/" + b, "{\"name\":\"second\",\"group\":\"\",\"settings\":{}}").statusCode());
+		assertEquals(200, send("PUT", "/api/setups/" + b, "{\"name\":\"second\",\"group\":\"\",\"settings\":{\"" + keyOf("IrcServer", ".dataStore") + "\":\"irc\"}}").statusCode());
 		JsonNode left = JSON.readTree(get("/api/setups/" + b).body());
 		assertEquals(0, left.get("inherited").size());
 		assertTrue(left.get("group").isNull());
@@ -339,15 +344,43 @@ class WebAppTest {
 	@Test
 	void theMembersServersCheckWhatAGroupShares() throws Exception {
 		String group = idOf(send("POST", "/api/groups", "{\"name\":\"Suite\"}"));
-		send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{}}");
+		send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{\"" + ds() + "\":\"sample\"}}");
 		Response bad = send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"port\":\"abc\",\"nonsense\":\"1\"}}");
 		assertEquals(422, bad.statusCode());
 		JsonNode problems = JSON.readTree(bad.body()).get("problems");
 		assertEquals(2, problems.size(), bad.body());
 		assertTrue(bad.body().contains("for first"), "it says which server refused it: " + bad.body());
 		assertEquals(0, JSON.readTree(get("/api/groups/" + group).body()).get("values").size(), "nothing was kept");
-		assertEquals(422, send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"x\",\"group\":\"not-a-group\",\"settings\":{}}").statusCode());
+		assertEquals(422, send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"x\",\"group\":\"not-a-group\",\"settings\":{\"" + ds() + "\":\"sample\"}}").statusCode());
 		assertEquals(404, get("/api/groups/none").statusCode());
+	}
+
+	@Test
+	void theListsShowEveryPortAServerListensOnAndTheGroupCountsThem() throws Exception {
+		String listeners = keyOf("SampleServer", ".listeners");
+		String port = keyOf("SampleServer", ".port");
+		String group = idOf(send("POST", "/api/groups", "{\"name\":\"Suite\"}"));
+		String value = "name=tls,port=8883,secure=true;name=lan,port=2121";
+		idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"two extra\",\"group\":\"" + group + "\",\"settings\":{\""
+				+ ds() + "\":\"sample\",\"" + port + "\":\"7001\",\"" + listeners + "\":\"" + value + "\"}}"));
+		idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"plain\",\"group\":\"" + group + "\",\"settings\":{\""
+				+ ds() + "\":\"sample\",\"" + port + "\":\"7002\"}}"));
+		JsonNode ports = null;
+		for (JsonNode s : JSON.readTree(get("/api/setups").body()).get("setups")) {
+			if (s.get("name").asText().equals("two extra")) {
+				ports = s.get("ports");
+			}
+		}
+		assertNotNull(ports);
+		assertEquals(3, ports.size(), "its own port and the two extra ones");
+		assertEquals(7001, ports.get(0).get("port").asInt());
+		assertFalse(ports.get(0).get("secure").asBoolean());
+		assertEquals(8883, ports.get(1).get("port").asInt());
+		assertTrue(ports.get(1).get("secure").asBoolean());
+		assertEquals(2121, ports.get(2).get("port").asInt());
+		JsonNode g = JSON.readTree(get("/api/groups").body()).get("groups").get(0);
+		assertEquals(2, g.get("members").asInt());
+		assertEquals(4, g.get("ports").asInt(), "three and one: the count of servers does not say how many ports");
 	}
 
 	@Test
@@ -367,17 +400,17 @@ class WebAppTest {
 		assertEquals(java.util.List.of("name", "port", "address", "secure", "maxConnections", "required", "retryInterval"), keys);
 		String key = listeners.get("key").asText();
 
-		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"ports\",\"group\":\"\",\"settings\":{}}"));
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"ports\",\"group\":\"\",\"settings\":{\"" + ds() + "\":\"sample\"}}"));
 		// two ports; they come back as they were written, and saving other settings leaves them
 		String value = "name=tls,port=8883,secure=true;name=lan,port=2121,address=127.0.0.1,maxConnections=10,required=false,retryInterval=30s";
-		assertEquals(200, send("PUT", "/api/setups/" + id, "{\"name\":\"ports\",\"group\":\"\",\"settings\":{\"" + key + "\":\"" + value + "\"}}").statusCode());
+		assertEquals(200, send("PUT", "/api/setups/" + id, "{\"name\":\"ports\",\"group\":\"\",\"settings\":{\"" + ds() + "\":\"sample\",\"" + key + "\":\"" + value + "\"}}").statusCode());
 		assertEquals(value, JSON.readTree(get("/api/setups/" + id).body()).get("values").get(key).asText());
 		// one removed
 		String one = "name=lan,port=2121";
-		assertEquals(200, send("PUT", "/api/setups/" + id, "{\"name\":\"ports\",\"group\":\"\",\"settings\":{\"" + key + "\":\"" + one + "\"}}").statusCode());
+		assertEquals(200, send("PUT", "/api/setups/" + id, "{\"name\":\"ports\",\"group\":\"\",\"settings\":{\"" + ds() + "\":\"sample\",\"" + key + "\":\"" + one + "\"}}").statusCode());
 		assertEquals(one, JSON.readTree(get("/api/setups/" + id).body()).get("values").get(key).asText());
 		// none left: nothing is kept
-		assertEquals(200, send("PUT", "/api/setups/" + id, "{\"name\":\"ports\",\"group\":\"\",\"settings\":{}}").statusCode());
+		assertEquals(200, send("PUT", "/api/setups/" + id, "{\"name\":\"ports\",\"group\":\"\",\"settings\":{\"" + ds() + "\":\"sample\"}}").statusCode());
 		assertFalse(JSON.readTree(get("/api/setups/" + id).body()).get("values").has(key));
 	}
 
@@ -392,7 +425,7 @@ class WebAppTest {
 		String[] bad = { "name=a", "port=1", "name=a,port=x", "name=main,port=1", "name=a,port=1;name=a,port=2",
 				"name=a,port=1,secure=maybe", "name=a,port=1,colour=red", "name=a,port=70000" };
 		for (String value : bad) {
-			Response r = send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"x\",\"group\":\"\",\"settings\":{\"" + key + "\":\"" + value + "\"}}");
+			Response r = send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"x\",\"group\":\"\",\"settings\":{\"" + ds() + "\":\"sample\",\"" + key + "\":\"" + value + "\"}}");
 			assertEquals(422, r.statusCode(), value + " -> " + r.body());
 			assertEquals(1, JSON.readTree(r.body()).get("problems").size(), "said once: " + r.body());
 		}
@@ -416,16 +449,17 @@ class WebAppTest {
 		assertTrue(fields.get(1).get("required").asBoolean());
 		assertEquals("secret", fields.get(4).get("type").asText());
 		String key = links.get("key").asText();
+		String store = keyOf("IrcServer", ".dataStore");
 
 		// the server checks the records, field by field
-		String bad = "{\"kind\":\"IrcServer\",\"name\":\"irc\",\"group\":\"\",\"settings\":{\"" + key + "\":\"name=a.example,port=70000\"}}";
+		String bad = "{\"kind\":\"IrcServer\",\"name\":\"irc\",\"group\":\"\",\"settings\":{\"" + store + "\":\"irc\",\"" + key + "\":\"name=a.example,port=70000\"}}";
 		Response refused = send("POST", "/api/setups", bad);
 		assertEquals(422, refused.statusCode(), refused.body());
 		assertTrue(refused.body().contains("host is needed") || refused.body().contains("port"), refused.body());
 
 		// good records are installed and read back as they were written
 		String value = "name=irc2.example,host=10.0.0.2,port=6697,secure=true;name=irc3.example,host=h3,autoConnect=true";
-		Response made = send("POST", "/api/setups", "{\"kind\":\"IrcServer\",\"name\":\"irc\",\"group\":\"\",\"settings\":{\"" + key + "\":\"" + value + "\"}}");
+		Response made = send("POST", "/api/setups", "{\"kind\":\"IrcServer\",\"name\":\"irc\",\"group\":\"\",\"settings\":{\"" + store + "\":\"irc\",\"" + key + "\":\"" + value + "\"}}");
 		assertEquals(201, made.statusCode(), made.body());
 		assertEquals(value, JSON.readTree(get("/api/setups/" + idOf(made)).body()).get("values").get(key).asText());
 	}
@@ -435,7 +469,7 @@ class WebAppTest {
 		Response g = send("POST", "/api/groups", "{\"name\":\"Mail\"}");
 		assertEquals(201, g.statusCode(), g.body());
 		String groupId = idOf(g);
-		Response s = send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"group\":\"" + groupId + "\",\"settings\":{}}");
+		Response s = send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"group\":\"" + groupId + "\",\"settings\":{\"" + ds() + "\":\"sample\"}}");
 		assertEquals(201, s.statusCode(), s.body());
 		String setupId = idOf(s);
 
@@ -469,7 +503,7 @@ class WebAppTest {
 	void anInstalledServerIsInTheProcessAndIsStartedAndStoppedFromThePage() throws Exception {
 		String key = settingEnding(".port").get("key").asText();
 		String first = String.valueOf(freePort());
-		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"settings\":{\"" + key + "\":\"" + first + "\"}}"));
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"settings\":{\"" + ds() + "\":\"sample\",\"" + key + "\":\"" + first + "\"}}"));
 		// the process has it, with the settings the admin sent
 		assertEquals("first", manager.setup(id).getName());
 		assertEquals(first, manager.settings(id).get(key));
@@ -485,7 +519,7 @@ class WebAppTest {
 
 		// a new value for a running server waits for a restart, and says so
 		String other = String.valueOf(freePort());
-		assertEquals(200, send("PUT", "/api/setups/" + id, "{\"name\":\"first\",\"settings\":{\"" + key + "\":\"" + other + "\"}}").statusCode());
+		assertEquals(200, send("PUT", "/api/setups/" + id, "{\"name\":\"first\",\"settings\":{\"" + ds() + "\":\"sample\",\"" + key + "\":\"" + other + "\"}}").statusCode());
 		JsonNode running = JSON.readTree(get("/api/setups/" + id).body()).get("state");
 		assertEquals("RUNNING", running.get("state").asText());
 		assertTrue(running.get("restartNeeded").asBoolean());
@@ -519,7 +553,7 @@ class WebAppTest {
 
 	@Test
 	void aServerThatIsOffIsNotStartedAndOnLetsItStartAgain() throws Exception {
-		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"settings\":{}}"));
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"settings\":{\"" + ds() + "\":\"sample\"}}"));
 		JsonNode off = JSON.readTree(send("POST", "/api/setups/" + id + "/off", "").body()).get("state");
 		assertEquals("OFF", off.get("state").asText());
 		assertFalse(off.get("on").asBoolean());
@@ -535,7 +569,7 @@ class WebAppTest {
 	void aServerThatCanNotStartSaysWhy() throws Exception {
 		String key = settingEnding(".port").get("key").asText();
 		try (java.net.ServerSocket taken = new java.net.ServerSocket(0)) {
-			String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"settings\":{\"" + key + "\":\"" + taken.getLocalPort() + "\"}}"));
+			String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"settings\":{\"" + ds() + "\":\"sample\",\"" + key + "\":\"" + taken.getLocalPort() + "\"}}"));
 			Response r = send("POST", "/api/setups/" + id + "/start", "");
 			assertEquals(409, r.statusCode(), r.body());
 			JsonNode body = JSON.readTree(r.body());
@@ -548,18 +582,28 @@ class WebAppTest {
 	@Test
 	void whatAGroupSharesIsSentToItsRunningMembersAsSettingsToApplyAtRestart() throws Exception {
 		String group = idOf(send("POST", "/api/groups", "{\"name\":\"Suite\"}"));
-		String a = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{}}"));
+		String a = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{\"" + ds() + "\":\"sample\"}}"));
 		String key = settingEnding(".port").get("key").asText();
 		String data = keyOf("SampleServer", ".dataStore");
-		assertEquals(java.util.Map.of(data, manager.dataFolder(a)), manager.settings(a), "only the data store the process gives");
+		assertEquals(java.util.Map.of(data, "sample"), manager.settings(a), "only what the person gave");
 		assertEquals(200, send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"port\":\"7010\"}}").statusCode());
-		assertEquals(java.util.Map.of(key, "7010", data, manager.dataFolder(a)), manager.settings(a), "the member has the group's value merged in");
+		assertEquals(java.util.Map.of(key, "7010", data, "sample"), manager.settings(a), "the member has the group's value merged in");
 		// what the process refuses is not saved: no value of the group is kept
 		manager.start(a);
 		Response bad = send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"port\":\"x\"}}");
 		assertEquals(422, bad.statusCode());
 		assertEquals("7010", JSON.readTree(get("/api/groups/" + group).body()).get("values").get("port").asText());
 		manager.stop(a);
+	}
+
+	/** the full name of the data store setting of the sample server: every server needs a name for it */
+	private String ds() throws Exception {
+		return keyOf("SampleServer", ".dataStore");
+	}
+
+	/** the data store of the administration: the folder that holds the process's own */
+	private java.io.File store() {
+		return new java.io.File(manager.getFolder()).getParentFile();
 	}
 
 	/** the full name of a setting of a type of server, found by what the server says */
@@ -573,53 +617,53 @@ class WebAppTest {
 	}
 
 	@Test
-	void aServerGetsTheProcessesFolderAsItsDataStoreForItWhenThePersonGaveNone() throws Exception {
+	void aServerWithNoDataStoreIsRefusedAndTheAdminMakesNoneUp() throws Exception {
 		String data = keyOf("SampleServer", ".dataStore");
-		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"keeps\",\"settings\":{}}"));
-		assertEquals(manager.dataFolder(id), manager.settings(id).get(data), "the process's folder is plugged in");
-		// the admin keeps only what the person gave
-		SetupStore store = (SetupStore) server.getContext().getServletContext().getAttribute(SetupStore.ATTRIBUTE);
-		assertFalse(store.get(id).getValues().containsKey(data));
-		assertEquals(200, send("POST", "/api/setups/" + id + "/start", "").statusCode());
-		assertEquals("RUNNING", manager.setup(id).getState());
-		assertTrue(new java.io.File(manager.dataFolder(id)).isDirectory(), "the process made it when the server started");
-		manager.stop(id);
+		Response r = send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"keeps\",\"settings\":{}}");
+		assertEquals(422, r.statusCode(), r.body());
+		JsonNode problems = JSON.readTree(r.body()).get("problems");
+		assertEquals(data, problems.get(0).get("key").asText());
+		assertTrue(problems.get(0).get("message").asText().contains("needs a name"), r.body());
+		assertEquals(0, JSON.readTree(get("/api/setups").body()).get("setups").size());
 	}
 
 	@Test
-	void aDataStoreThePersonGaveIsNotReplaced() throws Exception {
+	void theProcessSaysAServersDataStoreIsRequiredAndStartsWithItsShortName() throws Exception {
+		for (JsonNode s : JSON.readTree(get("/api/servers/SampleServer").body()).get("settings")) {
+			if (s.get("key").asText().endsWith(".dataStore")) {
+				assertTrue(s.get("required").asBoolean());
+				assertEquals("sampleserver", s.get("default").asText());
+				return;
+			}
+		}
+		throw new AssertionError("no data store setting");
+	}
+
+	@Test
+	void aDataStoreIsAFolderInTheDataStoreOfTheAdministration() throws Exception {
 		String data = keyOf("SampleServer", ".dataStore");
-		// a place inside the set-up's own folder, as the process insists on
 		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"mine\",\"settings\":{\""
-				+ data + "\":\"mine\"}}"));
-		assertEquals("mine", manager.settings(id).get(data), "what the person gave is what the process was given");
+				+ data + "\":\"/shared/mail\"}}"));
+		assertEquals("/shared/mail", manager.settings(id).get(data), "what the person gave is what the process was given");
 		assertEquals(200, send("POST", "/api/setups/" + id + "/start", "").statusCode());
-		assertTrue(new java.io.File(manager.dataFolder(id), "mine").isDirectory(), "the server's data store is the place the person gave");
-		assertFalse(new java.io.File(manager.dataFolder(id)).list().length == 0, "and it is inside the set-up's folder");
+		assertTrue(new java.io.File(store(), "shared/mail").isDirectory(), "a name with a slash in front is still in the store");
 		manager.stop(id);
 	}
 
 	@Test
-	void aServerThePersonSavedBeforeItHadADataStoreGetsOneWhenItStarts() throws Exception {
-		// the process has the set-up as the admin first sent it, with no data store
+	void aDataStoreInTheProcessesOwnFolderIsRefused() throws Exception {
 		String data = keyOf("SampleServer", ".dataStore");
-		String port = keyOf("SampleServer", ".port");
-		SetupStore store = (SetupStore) server.getContext().getServletContext().getAttribute(SetupStore.ATTRIBUTE);
-		Setup old = store.create("SampleServer", "old", java.util.Map.of());
-		manager.create(old.getId(), "SampleServer", "old", java.util.Map.of(port, "0"));
-		assertFalse(manager.settings(old.getId()).containsKey(data));
-		Response started = send("POST", "/api/setups/" + old.getId() + "/start", "");
-		assertEquals(200, started.statusCode(), started.body());
-		assertEquals(manager.dataFolder(old.getId()), manager.settings(old.getId()).get(data));
-		assertEquals("RUNNING", manager.setup(old.getId()).getState());
-		manager.stop(old.getId());
+		Response r = send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"bad\",\"settings\":{\"" + data + "\":\""
+				+ new java.io.File(manager.getFolder()).getName() + "/x\"}}");
+		assertEquals(422, r.statusCode(), r.body());
+		assertEquals(data, JSON.readTree(r.body()).get("problems").get(0).get("key").asText());
 	}
 
 	@Test
 	void aServerInstalledBeforeTheProcessHadItIsSentWhenItIsUsed() throws Exception {
 		// as set up by an earlier version of the admin: kept here, unknown to the process
 		SetupStore store = (SetupStore) server.getContext().getServletContext().getAttribute(SetupStore.ATTRIBUTE);
-		Setup old = store.create("SampleServer", "old", java.util.Map.of());
+		Setup old = store.create("SampleServer", "old", java.util.Map.of(ds(), "sample"));
 		assertEquals(0, manager.setups().size());
 		assertTrue(JSON.readTree(get("/api/setups/" + old.getId()).body()).get("state").isNull(), "the process does not know it yet");
 		assertEquals(200, send("POST", "/api/setups/" + old.getId() + "/start", "").statusCode());
@@ -629,7 +673,8 @@ class WebAppTest {
 
 	@Test
 	void withoutTheProcessNothingCanBeDone() throws Exception {
-		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"settings\":{}}"));
+		String d = ds();
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"settings\":{\"" + d + "\":\"sample\"}}"));
 		access.gone = true;
 		try {
 			// nobody can be checked, so nothing is listed or changed, what is installed and the groups included
@@ -637,8 +682,8 @@ class WebAppTest {
 			assertEquals(503, get("/api/groups").statusCode());
 			assertEquals(503, get("/api/servers").statusCode());
 			assertEquals(503, send("POST", "/api/setups/" + id + "/start", "").statusCode());
-			assertEquals(503, send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"x\",\"settings\":{}}").statusCode());
-			assertEquals(503, send("PUT", "/api/setups/" + id, "{\"name\":\"x\",\"settings\":{}}").statusCode());
+			assertEquals(503, send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"x\",\"settings\":{\"" + d + "\":\"sample\"}}").statusCode());
+			assertEquals(503, send("PUT", "/api/setups/" + id, "{\"name\":\"x\",\"settings\":{\"" + d + "\":\"sample\"}}").statusCode());
 			assertEquals(503, send("DELETE", "/api/setups/" + id, "").statusCode());
 			assertEquals(503, send("POST", "/api/groups", "{\"name\":\"G\"}").statusCode());
 			JsonNode status = JSON.readTree(get("/api/manager").body());
@@ -652,7 +697,7 @@ class WebAppTest {
 
 	@Test
 	void whatIsInstalledAndTheGroupsNeedASignInToo() throws Exception {
-		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"settings\":{}}"));
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"settings\":{\"" + ds() + "\":\"sample\"}}"));
 		String group = idOf(send("POST", "/api/groups", "{\"name\":\"G\"}"));
 		access.signedIn = false;
 		try {

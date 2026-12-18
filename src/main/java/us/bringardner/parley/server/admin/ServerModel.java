@@ -134,29 +134,68 @@ public final class ServerModel {
 		return ret;
 	}
 
-	/** The bare key of the setting for where a server keeps its data (the framework's {@code dataStore}) */
-	public static final String DATA_STORE_KEY = "dataStore";
-
 	/**
-	 * A server that keeps its data in a data store needs one (decision T66), and the person need not give it: when the type
-	 * has that setting and the settings have no value for it, the process's own folder for the set-up is plugged in (decision
-	 * T67). A value the person gave is left alone.
+	 * The ports a server listens on, as its settings say: its own port (the setting {@code port}, or its default) and one for
+	 * each listener the {@code listeners} setting adds. It says nothing about what is open now.
 	 *
 	 * @param effective the settings the server would have, by full name
-	 * @param folder    the process's data folder for this set-up (see {@code ServerManagerMBean.dataFolder})
-	 * @return the settings with the data store, a new map
+	 * @return each port as {@code {"port": number, "secure": true or false}}, the server's own first
 	 */
-	public Map<String, String> withDataStore(Map<String, String> effective, String folder) {
-		Map<String, String> ret = new LinkedHashMap<>(effective);
+	public List<Map<String, Object>> ports(Map<String, String> effective) {
+		List<Map<String, Object>> ret = new ArrayList<>();
+		boolean secure = false;
 		for (SettingInfo s : settings) {
-			if (DATA_STORE_KEY.equals(s.getName())) {
-				String v = ret.get(s.getKey());
-				if (v == null || v.trim().isEmpty()) {
-					ret.put(s.getKey(), folder);
+			if ("secure".equals(s.getName())) {
+				secure = Boolean.parseBoolean(valueOf(s, effective));
+			}
+		}
+		for (SettingInfo s : settings) {
+			if ("port".equals(s.getName())) {
+				add(ret, valueOf(s, effective), secure);
+			}
+		}
+		for (SettingInfo s : settings) {
+			if ("listeners".equals(s.getName())) {
+				String text = effective.get(s.getKey());
+				if (text != null) {
+					for (String record : text.split("[;\\n]")) {
+						String port = null;
+						boolean tls = false;
+						for (String pair : record.split(",")) {
+							int eq = pair.indexOf('=');
+							if (eq > 0) {
+								String k = pair.substring(0, eq).trim();
+								String v = pair.substring(eq + 1).trim();
+								if (k.equals("port")) {
+									port = v;
+								} else if (k.equals("secure")) {
+									tls = Boolean.parseBoolean(v);
+								}
+							}
+						}
+						add(ret, port, tls);
+					}
 				}
 			}
 		}
 		return ret;
+	}
+
+	private static String valueOf(SettingInfo s, Map<String, String> effective) {
+		String v = effective.get(s.getKey());
+		return v == null || v.trim().isEmpty() ? s.getDefaultValue() : v.trim();
+	}
+
+	private static void add(List<Map<String, Object>> ports, String text, boolean secure) {
+		try {
+			int port = Integer.parseInt(text == null ? "" : text.trim());
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("port", port);
+			m.put("secure", secure);
+			ports.add(m);
+		} catch (NumberFormatException e) {
+			// not a port: nothing to show
+		}
 	}
 
 	/**
