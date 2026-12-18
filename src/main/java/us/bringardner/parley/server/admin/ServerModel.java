@@ -55,7 +55,7 @@ public final class ServerModel {
 
 	/**
 	 * @return its settings in the order it lists them: full name (key), bare name, label, description, type, default,
-	 *         whether it is required, whether it is advanced, and the words, range and unit if it has them, and the fields
+	 *         whether it is required, whether it is advanced, whether a group may share it, and the words, range and unit if it has them, and the fields
 	 *         of a record for a list of records
 	 */
 	public List<Map<String, Object>> settings() {
@@ -89,6 +89,7 @@ public final class ServerModel {
 		m.put("default", d.getDefaultValue() == null ? "" : d.getDefaultValue());
 		m.put("required", d.isRequired());
 		m.put("advanced", d.isAdvanced());
+		m.put("sharable", d.isSharable());
 		if (d.getAllowed() != null && !d.getAllowed().isEmpty()) {
 			m.put("allowed", d.getAllowed());
 		}
@@ -102,6 +103,17 @@ public final class ServerModel {
 			m.put("unit", d.getUnit().toLowerCase());
 		}
 		return m;
+	}
+
+	/** @return the bare keys of its settings that hold one value for each server, so a group can't share them */
+	public java.util.Set<String> notSharable() {
+		java.util.Set<String> ret = new java.util.LinkedHashSet<>();
+		for (SettingInfo s : settings) {
+			if (!s.isSharable()) {
+				ret.add(s.getName());
+			}
+		}
+		return ret;
 	}
 
 	/** @return the full names of its settings, each with its bare key */
@@ -125,6 +137,10 @@ public final class ServerModel {
 	public Map<String, String> layered(Map<String, String> shared, Map<String, String> own) {
 		Map<String, String> ret = new LinkedHashMap<>();
 		for (SettingInfo s : settings) {
+			// a setting that holds one value for each server is not shared: a value a group holds for it is not used
+			if (!s.isSharable()) {
+				continue;
+			}
 			String v = shared.get(s.getName());
 			if (v != null && !v.trim().isEmpty()) {
 				ret.put(s.getKey(), v.trim());

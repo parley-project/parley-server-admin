@@ -281,9 +281,9 @@ class WebAppTest {
 
 	@Test
 	void groupsShareSettingsWithTheirMembers() throws Exception {
-		JsonNode port = settingEnding(".port");
-		String key = port.get("key").asText();
-		String dflt = port.get("default").asText();
+		JsonNode maxc = settingEnding(".maxConnections");
+		String key = maxc.get("key").asText();
+		String dflt = maxc.get("default").asText();
 
 		String group = idOf(send("POST", "/api/groups", "{\"name\":\"Suite\"}"));
 		assertEquals(422, send("POST", "/api/groups", "{\"name\":\" \"}").statusCode(), "a group needs a name");
@@ -301,7 +301,7 @@ class WebAppTest {
 		JsonNode g = JSON.readTree(get("/api/groups/" + group).body());
 		JsonNode shared = null;
 		for (JsonNode s : g.get("settings")) {
-			if (s.get("key").asText().equals("port")) {
+			if (s.get("key").asText().equals("maxConnections")) {
 				shared = s;
 			}
 		}
@@ -309,19 +309,19 @@ class WebAppTest {
 		assertEquals(2, shared.get("appliesTo").size());
 
 		// a group's value reaches every member that has the setting
-		Response saved = send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"port\":\"7000\"}}");
+		Response saved = send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"maxConnections\":\"7000\"}}");
 		assertEquals(200, saved.statusCode(), saved.body());
 		// a rename alone leaves the shared settings as they are
 		assertEquals(200, send("PUT", "/api/groups/" + group, "{\"name\":\"Suite two\"}").statusCode());
 		JsonNode renamed = JSON.readTree(get("/api/groups/" + group).body());
 		assertEquals("Suite two", renamed.get("name").asText());
-		assertEquals("7000", renamed.get("values").get("port").asText());
+		assertEquals("7000", renamed.get("values").get("maxConnections").asText());
 		JsonNode one = JSON.readTree(get("/api/setups/" + a).body());
 		assertEquals("7000", one.get("inherited").get(key).asText());
 		assertEquals(1, one.get("values").size(), "the member keeps only its data store");
 		assertFalse(one.get("values").has(key));
 		assertEquals("Suite two", one.get("group").get("name").asText());
-		assertEquals("7000", JSON.readTree(get("/api/setups/" + b).body()).get("inherited").get("parley.irc.port").asText());
+		assertEquals("7000", JSON.readTree(get("/api/setups/" + b).body()).get("inherited").get("parley.irc.maxConnections").asText());
 
 		// a member's own value wins, and a value equal to what the group gives is not kept as its own
 		assertEquals(200, send("PUT", "/api/setups/" + a, "{\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{\"" + ds() + "\":\"sample\",\"" + key + "\":\"7100\"}}").statusCode());
@@ -341,11 +341,49 @@ class WebAppTest {
 		assertTrue(left.get("group").isNull());
 	}
 
+	/** Decision (Dec 18 2026, T221 to T223): a setting that is one value for each server is no part of a group */
+	@Test
+	void aGroupDoesNotOfferOrHoldASettingThatIsOneValueForEachServer() throws Exception {
+		String group = idOf(send("POST", "/api/groups", "{\"name\":\"Suite\"}"));
+		String a = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{\"" + ds() + "\":\"sample\"}}"));
+		String b = idOf(send("POST", "/api/setups", "{\"kind\":\"IrcServer\",\"name\":\"second\",\"group\":\"" + group + "\",\"settings\":{\"" + keyOf("IrcServer", ".dataStore") + "\":\"irc\"}}"));
+		// the process says which settings are one value for each server
+		assertFalse(settingEnding(".port").get("sharable").asBoolean());
+		assertTrue(settingEnding(".maxConnections").get("sharable").asBoolean());
+		// the group's form leaves them out, the server's name and links of an IRC server too
+		java.util.Set<String> offered = new java.util.HashSet<>();
+		for (JsonNode s : JSON.readTree(get("/api/groups/" + group).body()).get("settings")) {
+			offered.add(s.get("key").asText());
+		}
+		assertTrue(offered.contains("maxConnections"));
+		for (String own : new String[] { "port", "listeners", "serverId", "node.name", "links" }) {
+			assertFalse(offered.contains(own), own + " is not offered to a group");
+		}
+		// a value for one is dropped when the group is saved, and what is shareable is kept
+		Response saved = send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"port\":\"7000\",\"maxConnections\":\"50\"}}");
+		assertEquals(200, saved.statusCode(), saved.body());
+		JsonNode values = JSON.readTree(get("/api/groups/" + group).body()).get("values");
+		assertFalse(values.has("port"));
+		assertEquals("50", values.get("maxConnections").asText());
+		assertFalse(JSON.readTree(get("/api/setups/" + a).body()).get("inherited").has(keyOf("SampleServer", ".port")));
+		assertEquals("50", JSON.readTree(get("/api/setups/" + a).body()).get("inherited").get(keyOf("SampleServer", ".maxConnections")).asText());
+		// a value an older group already holds never reaches a member and is not shown
+		SetupStore held = (SetupStore) server.getContext().getServletContext().getAttribute(SetupStore.ATTRIBUTE);
+		java.util.Map<String, String> old = new java.util.LinkedHashMap<>(held.getGroup(group).getValues());
+		old.put("port", "7000");
+		old.put("node.name", "shared.example.com");
+		held.updateGroup(group, "Suite", old);
+		assertFalse(JSON.readTree(get("/api/groups/" + group).body()).get("values").has("port"), "the page never shows it");
+		assertFalse(JSON.readTree(get("/api/setups/" + a).body()).get("inherited").has(keyOf("SampleServer", ".port")));
+		assertFalse(JSON.readTree(get("/api/setups/" + b).body()).get("inherited").has(keyOf("IrcServer", ".node.name")));
+		assertEquals(0, manager.settings(a).keySet().stream().filter(k -> k.endsWith(".port")).count());
+	}
+
 	@Test
 	void theMembersServersCheckWhatAGroupShares() throws Exception {
 		String group = idOf(send("POST", "/api/groups", "{\"name\":\"Suite\"}"));
 		send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{\"" + ds() + "\":\"sample\"}}");
-		Response bad = send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"port\":\"abc\",\"nonsense\":\"1\"}}");
+		Response bad = send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"maxConnections\":\"abc\",\"nonsense\":\"1\"}}");
 		assertEquals(422, bad.statusCode());
 		JsonNode problems = JSON.readTree(bad.body()).get("problems");
 		assertEquals(2, problems.size(), bad.body());
@@ -583,16 +621,16 @@ class WebAppTest {
 	void whatAGroupSharesIsSentToItsRunningMembersAsSettingsToApplyAtRestart() throws Exception {
 		String group = idOf(send("POST", "/api/groups", "{\"name\":\"Suite\"}"));
 		String a = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"group\":\"" + group + "\",\"settings\":{\"" + ds() + "\":\"sample\"}}"));
-		String key = settingEnding(".port").get("key").asText();
+		String key = settingEnding(".maxConnections").get("key").asText();
 		String data = keyOf("SampleServer", ".dataStore");
 		assertEquals(java.util.Map.of(data, "sample"), manager.settings(a), "only what the person gave");
-		assertEquals(200, send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"port\":\"7010\"}}").statusCode());
+		assertEquals(200, send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"maxConnections\":\"7010\"}}").statusCode());
 		assertEquals(java.util.Map.of(key, "7010", data, "sample"), manager.settings(a), "the member has the group's value merged in");
 		// what the process refuses is not saved: no value of the group is kept
 		manager.start(a);
-		Response bad = send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"port\":\"x\"}}");
+		Response bad = send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"maxConnections\":\"x\"}}");
 		assertEquals(422, bad.statusCode());
-		assertEquals("7010", JSON.readTree(get("/api/groups/" + group).body()).get("values").get("port").asText());
+		assertEquals("7010", JSON.readTree(get("/api/groups/" + group).body()).get("values").get("maxConnections").asText());
 		manager.stop(a);
 	}
 

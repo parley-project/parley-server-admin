@@ -423,6 +423,7 @@ public class ApiServlet extends HttpServlet {
 			}
 			if (settingsGiven) {
 				ServerManagerMBean m = manager(req);
+				dropNotSharable(m, current, shared);
 				List<Map<String, String>> problems = groupProblems(m, current, name, shared);
 				if (!problems.isEmpty()) {
 					send(res, 422, Map.of("problems", problems));
@@ -625,6 +626,7 @@ public class ApiServlet extends HttpServlet {
 		List<Map<String, Object>> members = new ArrayList<>();
 		// the settings the members' servers have, each once, with the members it applies to
 		Map<String, Map<String, Object>> shared = new LinkedHashMap<>();
+		java.util.Set<String> notShared = new java.util.HashSet<>();
 		ServerManagerMBean manager = null;
 		for (Setup s : store().list()) {
 			if (!s.getGroup().equals(id)) {
@@ -639,6 +641,11 @@ public class ApiServlet extends HttpServlet {
 				continue;
 			}
 			for (Map<String, Object> d : e.settings()) {
+				if (Boolean.FALSE.equals(d.get("sharable"))) {
+					// one value for each server: a group has no part in it
+					notShared.add((String) d.get("name"));
+					continue;
+				}
 				String bare = (String) d.get("name");
 				Map<String, Object> m = shared.get(bare);
 				if (m == null) {
@@ -661,7 +668,10 @@ public class ApiServlet extends HttpServlet {
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("id", g.getId());
 		out.put("name", g.getName());
-		out.put("values", g.getValues());
+		Map<String, String> held = new LinkedHashMap<>(g.getValues());
+		// a value the group holds for a setting no member can share is dropped, so the page never shows it
+		held.keySet().removeIf(k -> !shared.containsKey(k) && notShared.contains(k));
+		out.put("values", held);
 		out.put("members", members);
 		out.put("settings", new ArrayList<>(shared.values()));
 		send(res, 200, out);
@@ -716,6 +726,31 @@ public class ApiServlet extends HttpServlet {
 		return problems(e, name, values, groupValues(groupId));
 	}
 
+	/**
+	 * A group does not hold a value for a setting that is one value for each server (a port): it is dropped, without a notice,
+	 * unless some member's server has a setting of that name that a group can share.
+	 */
+	private void dropNotSharable(ServerManagerMBean m, Group group, Map<String, String> shared) {
+		java.util.Set<String> sharable = new java.util.HashSet<>();
+		java.util.Set<String> notShared = new java.util.HashSet<>();
+		for (Setup s : store().list()) {
+			if (!s.getGroup().equals(group.getId())) {
+				continue;
+			}
+			ServerModel e = ServerModel.of(m, s.getKind());
+			if (e == null) {
+				continue;
+			}
+			notShared.addAll(e.notSharable());
+			for (Map.Entry<String, String> k : e.bareKeys().entrySet()) {
+				if (!e.notSharable().contains(k.getValue())) {
+					sharable.add(k.getValue());
+				}
+			}
+		}
+		shared.keySet().removeIf(k -> notShared.contains(k) && !sharable.contains(k));
+	}
+
 	/** what is wrong with a group's name and shared settings: each member's server checks what it would get */
 	private List<Map<String, String>> groupProblems(ServerManagerMBean m, Group group, String name, Map<String, String> shared) {
 		List<Map<String, String>> ret = new ArrayList<>();
@@ -764,7 +799,7 @@ public class ApiServlet extends HttpServlet {
 		Map<String, String> baseline = new LinkedHashMap<>();
 		for (Map<String, Object> d : e.settings()) {
 			String key = (String) d.get("key");
-			String fromGroup = shared.get(bare.get(key));
+			String fromGroup = Boolean.FALSE.equals(d.get("sharable")) ? null : shared.get(bare.get(key));
 			if (fromGroup == null || fromGroup.trim().isEmpty()) {
 				// the default of a setting that must have a value (the data store) only fills the field in: the server
 				// does nothing with it when the value is not given, so what the person left there is kept
