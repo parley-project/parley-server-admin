@@ -9,30 +9,29 @@ import java.util.List;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
-import us.bringardner.parley.files.FileSource;
 import us.bringardner.parley.files.viewer.web.FileRoot;
 import us.bringardner.parley.files.viewer.web.FilesAccess;
 import us.bringardner.parley.files.viewer.web.FilesHost;
 import us.bringardner.parley.files.viewer.web.FilesViewerWeb;
+import us.bringardner.parley.net.server.ServerManager;
+import us.bringardner.parley.server.admin.DataStoreFiles;
 import us.bringardner.parley.server.admin.DeploySettings;
 import us.bringardner.parley.server.admin.ManagerAccess;
 import us.bringardner.parley.server.admin.ManagerException;
 
 /**
  * Plugs the Parley Files viewer into this application so the page can open a file browser to choose or upload a file (a
- * key store, say). Decision T241: it shows the administration's data store, where files may be uploaded and changed, and
- * the read-only folders the deployer names with {@value #BROWSE_ROOTS} (none unless named). It has no Connect, so it
- * reaches nothing else. Only a person who has signed in to this application is let in.
+ * key store, say). Decisions T241, T248, T250: it shows one place, the {@value ServerManager#FILES_FOLDER} folder of the
+ * administration's data store, where files may be uploaded and changed, and a path chosen in it is the path a setting
+ * holds. A file somewhere else is moved or uploaded there first. It has no Connect, so it reaches nothing else. Only a
+ * person who has signed in to this application is let in.
  *
  * @since 2.0.1
  */
 public final class AdminFiles implements FilesHost {
 
-	/** The context parameter (or system property) that names folders the file browser shows read-only, separated by commas */
-	public static final String BROWSE_ROOTS = "parley.admin.browseRoots";
-
-	/** The name the data store is shown under */
-	public static final String DATA_STORE_NAME = "Data store";
+	/** The name the files folder is shown under */
+	public static final String FILES_NAME = "Files";
 
 	/** The servlet context attribute that holds the {@link AdminFiles} */
 	public static final String ATTRIBUTE = AdminFiles.class.getName();
@@ -41,26 +40,14 @@ public final class AdminFiles implements FilesHost {
 	private static final SecureRandom RANDOM = new SecureRandom();
 
 	private final ServletContext context;
-	private final List<String> browse;
 
-	private AdminFiles(ServletContext context, List<String> browse) {
+	private AdminFiles(ServletContext context) {
 		this.context = context;
-		this.browse = browse;
 	}
 
 	/** Plugs the viewer into the web application; call it when the application starts */
 	public static void install(ServletContext context) {
-		String named = context.getInitParameter(BROWSE_ROOTS);
-		if (named == null || named.trim().isEmpty()) {
-			named = System.getProperty(BROWSE_ROOTS, "");
-		}
-		List<String> folders = new ArrayList<>();
-		for (String f : named.split(",")) {
-			if (!f.trim().isEmpty()) {
-				folders.add(f.trim());
-			}
-		}
-		AdminFiles files = new AdminFiles(context, folders);
+		AdminFiles files = new AdminFiles(context);
 		FilesViewerWeb.install(context, files);
 		context.setAttribute(ATTRIBUTE, files);
 	}
@@ -110,26 +97,15 @@ public final class AdminFiles implements FilesHost {
 		};
 	}
 
-	/** @return what the browser shows: the data store, then each folder named for browsing (read-only); a folder that is not there is left out */
+	/** @return what the browser shows: the files folder of the data store (made when it is not there); nothing while the data store is not set */
 	public List<FileRoot> roots() {
 		List<FileRoot> ret = new ArrayList<>();
 		Object attribute = context.getAttribute(DeploySettings.ATTRIBUTE);
 		if (attribute instanceof DeploySettings && ((DeploySettings) attribute).isComplete()) {
 			try {
-				ret.add(new FileRoot(DATA_STORE_NAME, ((DeploySettings) attribute).open(), false));
+				ret.add(new FileRoot(FILES_NAME, new DataStoreFiles(((DeploySettings) attribute).getDataStore()).folder(), false));
 			} catch (IOException e) {
-				context.log("The file browser can't show the data store: " + e.getMessage());
-			}
-		}
-		for (String folder : browse) {
-			try {
-				FileSource source = FileSource.of(folder);
-				if (source.isDirectory()) {
-					String name = source.getName();
-					ret.add(new FileRoot(name == null || name.isEmpty() ? folder : name, source, true));
-				}
-			} catch (IOException e) {
-				context.log("The file browser can't show " + folder + ": " + e.getMessage());
+				context.log("The file browser can't show the files folder of the data store: " + e.getMessage());
 			}
 		}
 		return ret;

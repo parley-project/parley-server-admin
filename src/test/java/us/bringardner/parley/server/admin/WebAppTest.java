@@ -54,7 +54,7 @@ class WebAppTest {
 		if (manager != null) {
 			manager.close();
 		}
-		manager = new ServerManager(base.getChild("manager-" + System.nanoTime()), List.of(
+		manager = new ServerManager(base.getChild("deployed-store").getChild("manager-" + System.nanoTime()), List.of(
 				new ServerManager.ServerType("SampleServer", "SampleServer", "", SampleServer::new),
 				new ServerManager.ServerType("IrcServer", "IrcServer", "", IrcServer::new)));
 		access = new LocalManagerAccess(manager);
@@ -344,7 +344,7 @@ class WebAppTest {
 	/** Decision (Dec 18 2026, T237): the page's check opens a key store with the values on the screen and never gives the password back */
 	@Test
 	void theKeyStoreCheckSaysWhatItFoundAndNeverHoldsThePassword() throws Exception {
-		String body = "{\"keyStore\":\"/no/such/file.p12\",\"password\":\"never-shown-pw\",\"type\":\"\"}";
+		String body = "{\"keyStore\":\"tls/no-such-file.p12\",\"password\":\"never-shown-pw\",\"type\":\"\"}";
 		Response r = send("POST", "/api/tls/check", body);
 		assertEquals(200, r.statusCode);
 		JsonNode n = JSON.readTree(r.body);
@@ -364,23 +364,71 @@ class WebAppTest {
 		String held = values.get("keyStorePassword").asText();
 		assertTrue(held.startsWith("@file:"), held);
 		assertTrue(held.contains("global.pw"), held);
+		assertTrue(held.contains("/servers/tls/"), "kept in the tls folder of the servers folder of the data store: " + held);
+		assertTrue(new java.io.File(base.toFile(), "deployed-store/servers/tls/global.pw").isFile(), "the file is in the data store");
 		// saving the form again, with the reference it shows, keeps the same reference
 		Response again = send("PUT", "/api/global", "{\"settings\":{\"keyStorePassword\":\"" + held + "\"}}");
 		assertEquals(200, again.statusCode, again.body);
 		assertEquals(held, JSON.readTree(get("/api/global").body).get("values").get("keyStorePassword").asText());
 	}
 
-	/** Decision (Dec 18 2026, T241): the file browser shows the data store (and the folders the deployer names) to a person who has signed in */
+	/** Decisions (Dec 18 2026, T241, T248, T250): the file browser shows the servers folder of the data store, and nothing else, to a person who has signed in */
 	@Test
-	void theFileBrowserShowsTheDataStoreAndFindsItOnTheDiskForThePage() throws Exception {
+	void theFileBrowserShowsOnlyTheServersFolderOfTheDataStore() throws Exception {
 		Response roots = get("/api/browse");
 		assertEquals(200, roots.statusCode, roots.body);
-		JsonNode first = JSON.readTree(roots.body).get("roots").get(0);
-		assertEquals("Data store", first.get("name").asText());
-		assertFalse(first.get("readOnly").asBoolean());
-		assertFalse(first.get("base").asText().isEmpty(), "the page needs the folder on the disk to make the path a server can use");
+		JsonNode all = JSON.readTree(roots.body).get("roots");
+		assertEquals(1, all.size(), roots.body);
+		assertEquals("Files", all.get(0).get("name").asText());
+		assertFalse(all.get(0).get("readOnly").asBoolean());
+		assertFalse(all.get(0).has("base"), "the page doesn't need to know where it is on the disk");
+		assertTrue(new java.io.File(base.toFile(), "deployed-store/servers").isDirectory(), "the folder is made when it isn't there");
 		// the viewer's own API is there, and refuses a request that has no sign-in session
 		assertEquals(401, get("/files/api/session").statusCode);
+	}
+
+	/** Decision (Dec 18 2026, T248, T250): a file a setting names is a path inside the servers folder; one outside it is refused */
+	@Test
+	void aFileOutsideTheServersFolderIsRefused() throws Exception {
+		for (String outside : new String[] { "/etc/server.p12", "~/server.p12", "C:\\keys\\server.p12", "../manager/x.p12", "tls/../../x.p12",
+				"filesource:/x?sourcetype=memory" }) {
+			Response r = send("POST", "/api/tls/check", "{\"keyStore\":\"" + outside.replace("\\", "\\\\") + "\",\"password\":\"pw\",\"type\":\"\"}");
+			JsonNode n = JSON.readTree(r.body);
+			assertFalse(n.get("found").asBoolean(), outside);
+			assertTrue(n.get("problem").asText().contains("servers folder"), outside + ": " + n.get("problem").asText());
+		}
+		Response put = send("PUT", "/api/global", "{\"settings\":{\"keyStoreName\":\"/etc/server.p12\"}}");
+		assertTrue(put.statusCode != 200, put.body);
+		assertTrue(put.body.contains("servers folder"), put.body);
+		assertFalse(JSON.readTree(get("/api/global").body).get("values").has("keyStoreName"), "nothing was kept");
+	}
+
+	/** Decisions (Dec 18 2026, T248, T250): a key store named by its path inside the servers folder is the file the servers are given */
+	@Test
+	void aKeyStoreNamedByItsPathInsideTheServersFolderIsFoundAndOpened() throws Exception {
+		java.io.File dir = new java.io.File(base.toFile(), "deployed-store/servers/tls");
+		assertTrue(dir.isDirectory() || dir.mkdirs());
+		java.io.File ks = new java.io.File(dir, "inside.p12");
+		String keytool = System.getProperty("java.home") + java.io.File.separator + "bin" + java.io.File.separator + "keytool";
+		Process p = new ProcessBuilder(keytool, "-genkeypair", "-noprompt", "-alias", "server", "-dname", "CN=inside.example.com",
+				"-keystore", ks.getAbsolutePath(), "-storetype", "PKCS12", "-storepass", "changeit", "-keypass", "changeit",
+				"-keyalg", "RSA", "-keysize", "2048", "-validity", "30").redirectErrorStream(true).start();
+		String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+		assertTrue(p.waitFor(60, java.util.concurrent.TimeUnit.SECONDS), "keytool did not finish");
+		assertEquals(0, p.exitValue(), out);
+		try {
+			Response r = send("POST", "/api/tls/check", "{\"keyStore\":\"tls/inside.p12\",\"password\":\"changeit\",\"type\":\"\"}");
+			JsonNode n = JSON.readTree(r.body);
+			assertTrue(n.get("found").asBoolean(), r.body);
+			assertTrue(n.get("opened").asBoolean(), r.body);
+			assertTrue(n.get("certificates").get(0).get("subject").asText().contains("inside.example.com"), r.body);
+			// the setting keeps the path inside the folder, as typed
+			assertEquals(200, send("PUT", "/api/global", "{\"settings\":{\"keyStoreName\":\"tls/inside.p12\"}}").statusCode);
+			assertEquals("tls/inside.p12", JSON.readTree(get("/api/global").body).get("values").get("keyStoreName").asText());
+		} finally {
+			ks.delete();
+			dir.delete();
+		}
 	}
 
 	/** Decision (Dec 18 2026, T235): a setting says which group it belongs to, and the process passes it on to the page */

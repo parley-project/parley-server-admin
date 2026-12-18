@@ -20,6 +20,8 @@ public final class ServerModel {
 	private final ServerManagerMBean manager;
 	private final ServerTypeInfo type;
 	private final List<SettingInfo> settings;
+	/** where the files the settings name are, or null when this model has none (the values are then used as they are) */
+	private DataStoreFiles files;
 
 	private ServerModel(ServerManagerMBean manager, ServerTypeInfo type, List<SettingInfo> settings) {
 		this.manager = manager;
@@ -50,6 +52,38 @@ public final class ServerModel {
 	 */
 	public static ServerModel common(ServerManagerMBean manager) {
 		return new ServerModel(manager, new ServerTypeInfo(COMMON, "Every server", ""), manager.describeCommon());
+	}
+
+	/**
+	 * Say where the files the settings name are, so a path inside the data store's files folder is given to the server as the file it
+	 * names (decision T248) and a path that is not inside it is refused.
+	 *
+	 * @return this model
+	 */
+	public ServerModel withFiles(DataStoreFiles where) {
+		this.files = where;
+		return this;
+	}
+
+	/**
+	 * @param values the settings by full name
+	 * @return the settings to give the server: the same, with each value of a file path setting made into the file it names
+	 */
+	public Map<String, String> forServer(Map<String, String> values) {
+		if (files == null) {
+			return values;
+		}
+		Map<String, String> ret = new LinkedHashMap<>(values);
+		for (SettingInfo s : settings) {
+			if (!"file_path".equals(s.getType().toLowerCase())) {
+				continue;
+			}
+			String v = ret.get(s.getKey());
+			if (v != null && !v.trim().isEmpty() && DataStoreFiles.problem(v) == null) {
+				ret.put(s.getKey(), files.forServer(v));
+			}
+		}
+		return ret;
 	}
 
 	public String getId() {
@@ -233,6 +267,35 @@ public final class ServerModel {
 	 * @return what the server says is wrong with them, empty if they can be used
 	 */
 	public List<ProblemInfo> validate(Map<String, String> effective) {
-		return manager.check(type.getId(), effective);
+		List<ProblemInfo> ret = fileProblems(effective, false);
+		if (!ret.isEmpty()) {
+			return ret;
+		}
+		ret.addAll(manager.check(type.getId(), forServer(effective)));
+		return ret;
+	}
+
+	/**
+	 * @param values the settings, by full name or (when {@code bare}) by the name a group or the global settings keep them under
+	 * @param bare   whether the names are the shorter ones
+	 * @return each value of a file path setting that is not a path inside the data store's files folder, with why; empty when this
+	 *         model has no data store to check against
+	 */
+	public List<ProblemInfo> fileProblems(Map<String, String> values, boolean bare) {
+		List<ProblemInfo> ret = new ArrayList<>();
+		if (files == null) {
+			return ret;
+		}
+		Map<String, String> names = bareKeys();
+		for (SettingInfo s : settings) {
+			if ("file_path".equals(s.getType().toLowerCase())) {
+				String key = bare ? names.get(s.getKey()) : s.getKey();
+				String why = key == null ? null : DataStoreFiles.problem(values.get(key));
+				if (why != null) {
+					ret.add(new ProblemInfo(key, why));
+				}
+			}
+		}
+		return ret;
 	}
 }

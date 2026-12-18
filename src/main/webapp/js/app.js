@@ -335,11 +335,10 @@
 		return wrap;
 	}
 
-	// A dialog with the file browser. The file chosen goes into the setting as the full path the servers use (the browser
-	// shows names inside a file system, so the folder of that file system on the disk is put in front).
+	// A dialog with the file browser. It shows the servers folder of the data store, and the path chosen in it, such as
+	// tls/server.p12, is what the setting holds (the administration makes it the file the servers are given).
 	function browseForFile(title, input) {
 		api('GET', 'browse').then(function (r) {
-			var roots = (r.data && r.data.roots) || [];
 			var backdrop = make('div', null, 'backdrop');
 			var modal = make('div', null, 'modal wide');
 			var header = make('header');
@@ -368,12 +367,7 @@
 			ParleyFilesViewer.mount(host, {
 				api: 'files/api/',
 				pick: function (rootName, path) {
-					var root = roots.filter(function (q) { return q.name === rootName; })[0];
-					if (!root || !root.base) {
-						message.textContent = 'That file system is not on the disk of the machine the servers run on, so a server can\u2019t use a file from it.';
-						return;
-					}
-					input.value = root.base.replace(/\/+$/, '') + path;
+					input.value = String(path).replace(/^\/+/, '');
 					input.dispatchEvent(new Event('change'));
 					done();
 				}
@@ -424,13 +418,13 @@
 				if (s.type === 'whole_number') { input.setAttribute('inputmode', 'numeric'); }
 			}
 			input.id = id;
-			if (s.type === 'file_path' && endsWith(s.key, 'keyStoreName') && typeof ParleyFilesViewer !== 'undefined') {
-				// the key store is chosen (or uploaded) in the file browser: the data store, and any folder the deployer named
+			if (s.type === 'file_path' && typeof ParleyFilesViewer !== 'undefined') {
+				// a file is chosen (or uploaded) in the file browser, which shows the servers folder of the data store
 				var row = make('div', null, 'row');
 				row.appendChild(input);
 				var browse = make('button', 'Browse\u2026');
 				browse.type = 'button';
-				browse.addEventListener('click', function () { browseForFile('Choose the key store', input); });
+				browse.addEventListener('click', function () { browseForFile('Choose ' + s.label.toLowerCase(), input); });
 				row.appendChild(browse);
 				wrap.appendChild(row);
 			} else {
@@ -439,6 +433,7 @@
 			var help = [];
 			if (s.description) { help.push(s.description); }
 			if (s.type === 'time_span') { help.push('A time such as 30s, 5m or 2h' + (s.unit ? '; a bare number is ' + s.unit : '') + '.'); }
+			if (s.type === 'file_path') { help.push('A path inside the servers folder of the data store, such as tls/server.p12. Use Browse to choose or upload the file.'); }
 			if (s.type === 'secret') { help.push('A reference to a stored credential, not the password itself.'); }
 			if (s.min !== undefined || s.max !== undefined) {
 				help.push(s.min !== undefined && s.max !== undefined ? 'Allowed: ' + s.min + ' to ' + s.max + '.'

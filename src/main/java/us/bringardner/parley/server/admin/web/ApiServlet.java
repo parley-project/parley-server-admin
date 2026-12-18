@@ -18,6 +18,7 @@ import us.bringardner.parley.net.server.ServerManagerMBean;
 import us.bringardner.parley.net.server.ServerManagerMBean.ProblemInfo;
 import us.bringardner.parley.net.server.ServerManagerMBean.ServerTypeInfo;
 import us.bringardner.parley.net.server.ServerManagerMBean.SetupInfo;
+import us.bringardner.parley.server.admin.DataStoreFiles;
 import us.bringardner.parley.server.admin.DeploySettings;
 import us.bringardner.parley.server.admin.Group;
 import us.bringardner.parley.server.admin.ManagerAccess;
@@ -184,7 +185,7 @@ public class ApiServlet extends HttpServlet {
 		} else if (p.length == 1 && p[0].equals("servers")) {
 			servers(res, manager(req));
 		} else if (p.length == 2 && p[0].equals("servers")) {
-			ServerModel e = ServerModel.of(manager(req), p[1]);
+			ServerModel e = model(manager(req), p[1]);
 			if (e == null) {
 				res.sendError(404);
 			} else {
@@ -281,7 +282,7 @@ public class ApiServlet extends HttpServlet {
 			access().signOut(req.getSession(true));
 			send(res, 200, Map.of("signedIn", false));
 		} else if (p.length == 3 && p[0].equals("servers") && p[2].equals("check")) {
-			ServerModel e = ServerModel.of(manager(req), p[1]);
+			ServerModel e = model(manager(req), p[1]);
 			if (e == null) {
 				res.sendError(404);
 				return;
@@ -293,7 +294,7 @@ public class ApiServlet extends HttpServlet {
 		} else if (p.length == 1 && p[0].equals("setups")) {
 			ServerManagerMBean m = manager(req);
 			Map<String, Object> body = body(req);
-			ServerModel e = ServerModel.of(m, text(body.get("kind")));
+			ServerModel e = model(m, text(body.get("kind")));
 			if (e == null) {
 				res.sendError(404, "That type of server is not available in the process that runs the servers");
 				return;
@@ -389,7 +390,7 @@ public class ApiServlet extends HttpServlet {
 				return;
 			}
 			ServerManagerMBean m = manager(req);
-			ServerModel e = ServerModel.of(m, current.getKind());
+			ServerModel e = model(m, current.getKind());
 			if (e == null) {
 				res.sendError(404);
 				return;
@@ -448,7 +449,7 @@ public class ApiServlet extends HttpServlet {
 					if (!s.getGroup().equals(current.getId())) {
 						continue;
 					}
-					ServerModel e = ServerModel.of(m, s.getKind());
+					ServerModel e = model(m, s.getKind());
 					if (e != null) {
 						List<Map<String, String>> refused = push(m, e, s, withGlobal(shared, store().getGlobal()));
 						if (!refused.isEmpty()) {
@@ -487,7 +488,7 @@ public class ApiServlet extends HttpServlet {
 	 * @return what the process refuses, empty if it kept it
 	 */
 	private List<Map<String, String>> push(ServerManagerMBean m, ServerModel model, Setup s, Map<String, String> shared) {
-		Map<String, String> merged = model.layered(shared, s.getValues());
+		Map<String, String> merged = model.forServer(model.layered(shared, s.getValues()));
 		List<ProblemInfo> refused = known(m, s.getId()) ? m.change(s.getId(), s.getName(), merged)
 				: m.create(s.getId(), s.getKind(), s.getName(), merged);
 		List<Map<String, String>> ret = new ArrayList<>();
@@ -499,7 +500,7 @@ public class ApiServlet extends HttpServlet {
 
 	/** the ports a set-up listens on as its settings say, the group's included: the server's own and each extra one */
 	private List<Map<String, Object>> portsOf(HttpServletRequest req, Setup s) throws ManagerException {
-		ServerModel model = ServerModel.of(manager(req), s.getKind());
+		ServerModel model = model(manager(req), s.getKind());
 		return model == null ? new ArrayList<>() : model.ports(model.layered(groupValues(s.getGroup()), s.getValues()));
 	}
 
@@ -554,7 +555,7 @@ public class ApiServlet extends HttpServlet {
 			return;
 		}
 		ServerManagerMBean m = manager(req);
-		ServerModel e = ServerModel.of(m, s.getKind());
+		ServerModel e = model(m, s.getKind());
 		if (e == null) {
 			send(res, 409, Map.of("message", "The process that runs the servers has no " + s.getKind()));
 			return;
@@ -613,7 +614,7 @@ public class ApiServlet extends HttpServlet {
 		ServerModel e = null;
 		String unavailable = null;
 		try {
-			e = ServerModel.of(manager(req), s.getKind());
+			e = model(manager(req), s.getKind());
 			if (e == null) {
 				unavailable = "The process that runs the servers has no " + s.getKind();
 			}
@@ -661,7 +662,7 @@ public class ApiServlet extends HttpServlet {
 			if (manager == null) {
 				manager = manager(req);
 			}
-			ServerModel e = ServerModel.of(manager, s.getKind());
+			ServerModel e = model(manager, s.getKind());
 			if (e == null) {
 				continue;
 			}
@@ -721,7 +722,7 @@ public class ApiServlet extends HttpServlet {
 	 * for each server, and what is held for them. A setting that must have a value for a server has none to give here.
 	 */
 	private void global(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
-		ServerModel common = ServerModel.common(manager(req));
+		ServerModel common = commonModel(manager(req));
 		List<Map<String, Object>> settings = new ArrayList<>();
 		java.util.Set<String> offered = new java.util.HashSet<>();
 		for (Map<String, Object> d : common.settings()) {
@@ -749,8 +750,8 @@ public class ApiServlet extends HttpServlet {
 	}
 
 	/**
-	 * The file systems the file browser shows and where each is on the machine, so the page can turn a chosen file into the
-	 * full path a setting needs. A root that is not a folder on this machine's disk has no path.
+	 * The file systems the file browser shows: one, the files folder of the data store, and a path chosen in it is the path a
+	 * setting holds (decisions T248, T250).
 	 */
 	private void browse(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
 		manager(req);
@@ -761,13 +762,6 @@ public class ApiServlet extends HttpServlet {
 				Map<String, Object> m = new LinkedHashMap<>();
 				m.put("name", r.getName());
 				m.put("readOnly", r.isReadOnly());
-				String base = "";
-				try {
-					base = r.getRoot().toFile().getAbsolutePath();
-				} catch (UnsupportedOperationException e) {
-					// not on this machine's disk: the page says so when a file from it is chosen
-				}
-				m.put("base", base);
 				roots.add(m);
 			}
 		}
@@ -775,18 +769,24 @@ public class ApiServlet extends HttpServlet {
 	}
 
 	/**
-	 * A key store password typed in the page is never kept as typed: the manager keeps it in an owner-only file and the setting
-	 * holds the reference to it (decision T238, T239). A value that already is a reference is left as it is. This runs only when the
+	 * A key store password typed in the page is never kept as typed: the manager keeps it in a file in the data store and the setting
+	 * holds the reference to it (decisions T238, T239, T249). On a data store that is a folder on this machine's disk the file is
+	 * readable by its owner only; on any other data store it is only as private as the data store. A value that already is a reference is left as it is. This runs only when the
 	 * values are being saved, after they have been checked; the check button uses what is typed without keeping anything.
 	 */
-	private static void keepSecrets(ServerManagerMBean m, String name, Map<String, String> values) throws ManagerException {
+	private void keepSecrets(ServerManagerMBean m, String name, Map<String, String> values) throws ManagerException {
 		for (Map.Entry<String, String> e : values.entrySet()) {
 			String key = e.getKey();
 			String v = e.getValue() == null ? "" : e.getValue().trim();
 			boolean password = key.equals("keyStorePassword") || key.endsWith(".keyStorePassword");
 			if (password && !v.isEmpty() && v.charAt(0) != '@') {
+				DataStoreFiles where = files();
+				if (where == null) {
+					throw new ManagerException(409, "The data store is not set, so a password can't be kept.");
+				}
 				try {
-					e.setValue(m.storeSecret(name, v));
+					// the file as the reference names it: the manager says where it put it inside the files folder
+					e.setValue("@file:" + where.forServer(m.storeSecret(name, v)));
 				} catch (IllegalStateException | IllegalArgumentException ex) {
 					throw new ManagerException(409, ex.getMessage());
 				}
@@ -800,8 +800,22 @@ public class ApiServlet extends HttpServlet {
 	 */
 	private void checkKeyStore(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
 		Map<String, Object> body = body(req);
-		ServerManagerMBean.KeyStoreCheck r = manager(req).checkKeyStore(text(body.get("keyStore")), text(body.get("password")), text(body.get("type")));
 		Map<String, Object> out = new LinkedHashMap<>();
+		String keyStore = text(body.get("keyStore"));
+		DataStoreFiles where = files();
+		if (where != null && !keyStore.trim().isEmpty()) {
+			String why = DataStoreFiles.problem(keyStore);
+			if (why != null) {
+				out.put("found", false);
+				out.put("opened", false);
+				out.put("problem", why);
+				out.put("certificates", new ArrayList<>());
+				send(res, 200, out);
+				return;
+			}
+			keyStore = where.forServer(keyStore);
+		}
+		ServerManagerMBean.KeyStoreCheck r = manager(req).checkKeyStore(keyStore, text(body.get("password")), text(body.get("type")));
 		out.put("found", r.isFound());
 		out.put("opened", r.isOpened());
 		out.put("problem", r.getProblem());
@@ -830,7 +844,7 @@ public class ApiServlet extends HttpServlet {
 			}
 		});
 		ServerManagerMBean m = manager(req);
-		ServerModel common = ServerModel.common(m);
+		ServerModel common = commonModel(m);
 		// a value for a setting that is one value for each server is dropped, without a notice
 		shared.keySet().removeIf(common.notSharable()::contains);
 		List<Map<String, String>> problems = new ArrayList<>();
@@ -840,9 +854,12 @@ public class ApiServlet extends HttpServlet {
 				problems.add(Map.of("key", key, "message", "is not a setting every server has"));
 			}
 		}
+		for (ProblemInfo p : common.fileProblems(shared, true)) {
+			problems.add(Map.of("key", p.getKey(), "message", p.getMessage()));
+		}
 		List<String> reported = new ArrayList<>();
 		for (Setup s : store().list()) {
-			ServerModel e = ServerModel.of(m, s.getKind());
+			ServerModel e = model(m, s.getKind());
 			if (e == null) {
 				continue;
 			}
@@ -865,7 +882,7 @@ public class ApiServlet extends HttpServlet {
 		keepSecrets(m, "global", shared);
 		// each server gets what it now has, before the settings are kept
 		for (Setup s : store().list()) {
-			ServerModel e = ServerModel.of(m, s.getKind());
+			ServerModel e = model(m, s.getKind());
 			if (e != null) {
 				List<Map<String, String>> refused = push(m, e, s, withGlobal(ownGroupValues(s), shared));
 				if (!refused.isEmpty()) {
@@ -938,7 +955,7 @@ public class ApiServlet extends HttpServlet {
 			if (!s.getGroup().equals(group.getId())) {
 				continue;
 			}
-			ServerModel e = ServerModel.of(m, s.getKind());
+			ServerModel e = model(m, s.getKind());
 			if (e == null) {
 				continue;
 			}
@@ -964,7 +981,7 @@ public class ApiServlet extends HttpServlet {
 			if (!s.getGroup().equals(group.getId())) {
 				continue;
 			}
-			ServerModel e = ServerModel.of(m, s.getKind());
+			ServerModel e = model(m, s.getKind());
 			if (e == null) {
 				continue;
 			}
@@ -1065,6 +1082,22 @@ public class ApiServlet extends HttpServlet {
 		Object attribute = getServletContext().getAttribute(ManagerLauncher.ATTRIBUTE);
 		return attribute instanceof ManagerLauncher && access() instanceof us.bringardner.parley.server.admin.JmxManagerAccess
 				? (ManagerLauncher) attribute : null;
+	}
+
+	/** the type as the process describes it, told where the files the settings name are */
+	private ServerModel model(ServerManagerMBean m, String id) {
+		ServerModel e = ServerModel.of(m, id);
+		return e == null ? null : e.withFiles(files());
+	}
+
+	private ServerModel commonModel(ServerManagerMBean m) {
+		return ServerModel.common(m).withFiles(files());
+	}
+
+	/** where the files the settings name are, or null while the data store is not set */
+	private DataStoreFiles files() {
+		DeploySettings settings = deploySettings();
+		return settings == null || !settings.isComplete() ? null : new DataStoreFiles(settings.getDataStore());
 	}
 
 	private DeploySettings deploySettings() {
