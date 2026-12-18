@@ -63,7 +63,8 @@ import us.bringardner.parley.server.admin.SetupStore;
  * <li>{@code PUT groups/<uuid>}, body {@code {"name","settings"}}: the shared settings are checked by each member's
  * server and sent to it; 200, or 422. Without {@code settings} it only renames.</li>
  * </ul>
- * What needs the process answers 401 (sign in) or 503 (can't be reached) with {@code {"message"}} while it can't be used.
+ * Everything but {@code manager/...} needs a sign in, and answers 401 (sign in) or 503 (the process that checks sign ins can't be
+ * reached) with {@code {"message"}} while it can't be used.
  */
 public class ApiServlet extends HttpServlet {
 
@@ -79,6 +80,11 @@ public class ApiServlet extends HttpServlet {
 				send(res, 409, Map.of("message", deployed.missingMessage(), "notSetUp", true));
 				return;
 			}
+			if (!isSignInCall(req)) {
+				// everything else, what is installed and the groups included, is for people who have signed in:
+				// 401 when this session has not, 503 when the process that checks sign ins can't be reached
+				manager(req);
+			}
 			super.service(req, res);
 		} catch (ManagerException e) {
 			send(res, e.getStatus(), Map.of("message", e.getMessage()));
@@ -93,6 +99,12 @@ public class ApiServlet extends HttpServlet {
 				throw e;
 			}
 		}
+	}
+
+	/** what a person needs before they have signed in: the status of the process, signing in and out, starting it */
+	private static boolean isSignInCall(HttpServletRequest req) {
+		String[] p = path(req);
+		return p.length >= 1 && p[0].equals("manager");
 	}
 
 	private static boolean isManagerStatus(HttpServletRequest req) {

@@ -589,12 +589,13 @@ class WebAppTest {
 	@Test
 	void aDataStoreThePersonGaveIsNotReplaced() throws Exception {
 		String data = keyOf("SampleServer", ".dataStore");
-		java.io.File mine = java.nio.file.Files.createTempDirectory(new java.io.File(base.getAbsolutePath()).toPath(), "mine").toFile();
+		// a place inside the set-up's own folder, as the process insists on
 		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"mine\",\"settings\":{\""
-				+ data + "\":\"" + mine.getAbsolutePath().replace("\\", "\\\\") + "\"}}"));
-		assertEquals(mine.getAbsolutePath(), manager.settings(id).get(data));
+				+ data + "\":\"mine\"}}"));
+		assertEquals("mine", manager.settings(id).get(data), "what the person gave is what the process was given");
 		assertEquals(200, send("POST", "/api/setups/" + id + "/start", "").statusCode());
-		assertFalse(new java.io.File(manager.dataFolder(id)).exists(), "the process's folder is not made");
+		assertTrue(new java.io.File(manager.dataFolder(id), "mine").isDirectory(), "the server's data store is the place the person gave");
+		assertFalse(new java.io.File(manager.dataFolder(id)).list().length == 0, "and it is inside the set-up's folder");
 		manager.stop(id);
 	}
 
@@ -627,30 +628,49 @@ class WebAppTest {
 	}
 
 	@Test
-	void withoutTheProcessWhatIsInstalledIsListedButNothingElseCanBeDone() throws Exception {
+	void withoutTheProcessNothingCanBeDone() throws Exception {
 		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"settings\":{}}"));
 		access.gone = true;
 		try {
-			JsonNode list = JSON.readTree(get("/api/setups").body()).get("setups");
-			assertEquals(1, list.size());
-			assertFalse(list.get(0).has("state"), "no state is claimed");
-			JsonNode one = JSON.readTree(get("/api/setups/" + id).body());
-			assertTrue(one.get("server").isNull());
-			assertTrue(one.get("unavailable").asText().contains("can't be reached"), one.toString());
+			// nobody can be checked, so nothing is listed or changed, what is installed and the groups included
+			assertEquals(503, get("/api/setups").statusCode());
+			assertEquals(503, get("/api/groups").statusCode());
 			assertEquals(503, get("/api/servers").statusCode());
 			assertEquals(503, send("POST", "/api/setups/" + id + "/start", "").statusCode());
 			assertEquals(503, send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"x\",\"settings\":{}}").statusCode());
 			assertEquals(503, send("PUT", "/api/setups/" + id, "{\"name\":\"x\",\"settings\":{}}").statusCode());
 			assertEquals(503, send("DELETE", "/api/setups/" + id, "").statusCode());
-			assertEquals(1, JSON.readTree(get("/api/setups").body()).get("setups").size(), "nothing was lost");
+			assertEquals(503, send("POST", "/api/groups", "{\"name\":\"G\"}").statusCode());
 			JsonNode status = JSON.readTree(get("/api/manager").body());
 			assertFalse(status.get("signedIn").asBoolean());
 			assertEquals(503, status.get("status").asInt());
-			// groups, and what is in them, are still the admin's own
-			assertEquals(201, send("POST", "/api/groups", "{\"name\":\"G\"}").statusCode());
 		} finally {
 			access.gone = false;
 		}
+		assertEquals(1, JSON.readTree(get("/api/setups").body()).get("setups").size(), "nothing was lost");
+	}
+
+	@Test
+	void whatIsInstalledAndTheGroupsNeedASignInToo() throws Exception {
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"settings\":{}}"));
+		String group = idOf(send("POST", "/api/groups", "{\"name\":\"G\"}"));
+		access.signedIn = false;
+		try {
+			assertEquals(401, get("/api/setups").statusCode());
+			assertEquals(401, get("/api/setups/" + id).statusCode());
+			assertEquals(401, get("/api/groups").statusCode());
+			assertEquals(401, get("/api/groups/" + group).statusCode());
+			assertEquals(401, send("POST", "/api/groups", "{\"name\":\"other\"}").statusCode());
+			assertEquals(401, send("PUT", "/api/groups/" + group, "{\"name\":\"renamed\"}").statusCode());
+			assertEquals(401, send("DELETE", "/api/groups/" + group, "").statusCode());
+			assertEquals(401, send("DELETE", "/api/setups/" + id, "").statusCode());
+			// what a person needs to sign in is still open
+			assertEquals(200, get("/api/manager").statusCode());
+		} finally {
+			access.signedIn = true;
+		}
+		assertEquals(1, JSON.readTree(get("/api/setups").body()).get("setups").size(), "nothing was changed or lost");
+		assertEquals("G", JSON.readTree(get("/api/groups/" + group).body()).get("name").asText());
 	}
 
 	@Test
