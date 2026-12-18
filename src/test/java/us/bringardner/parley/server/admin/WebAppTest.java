@@ -341,6 +341,18 @@ class WebAppTest {
 		assertTrue(left.get("group").isNull());
 	}
 
+	/** Decision (Dec 18 2026, T237): the page's check opens a key store with the values on the screen and never gives the password back */
+	@Test
+	void theKeyStoreCheckSaysWhatItFoundAndNeverHoldsThePassword() throws Exception {
+		String body = "{\"keyStore\":\"/no/such/file.p12\",\"password\":\"never-shown-pw\",\"type\":\"\"}";
+		Response r = send("POST", "/api/tls/check", body);
+		assertEquals(200, r.statusCode);
+		JsonNode n = JSON.readTree(r.body);
+		assertFalse(n.get("found").asBoolean());
+		assertTrue(n.get("problem").asText().contains("There is no file"));
+		assertFalse(r.body.contains("never-shown-pw"));
+	}
+
 	/** Decision (Dec 18 2026, T235): a setting says which group it belongs to, and the process passes it on to the page */
 	@Test
 	void aSettingSaysWhichGroupOfSettingsItBelongsTo() throws Exception {

@@ -408,6 +408,62 @@
 
 		var basic = settings.filter(function (s) { return !s.advanced; });
 		var advanced = settings.filter(function (s) { return s.advanced; });
+		function endsWith(key, end) { return key === end || key.slice(-(end.length + 1)) === '.' + end; }
+
+		// what a TLS setting is on the screen now: the value typed, else the group's or the global one, else the default
+		function onScreen(end) {
+			var found = '';
+			Object.keys(fields).forEach(function (k) {
+				if (!endsWith(k, end)) { return; }
+				var v = fields[k].input.value.trim();
+				if (v === '' && inherited[k] !== undefined) { v = String(inherited[k]); }
+				if (v === '' && !opts.shared) { v = fields[k].setting['default'] || ''; }
+				found = v;
+			});
+			return found;
+		}
+
+		// the button that opens the key store with what is on the screen and says what it found; nothing is saved
+		function keyStoreCheck() {
+			var box = make('div', null, 'keyStoreCheck');
+			var button = make('button', 'Check the key store');
+			button.type = 'button';
+			var result = make('div', null, 'checkResult');
+			result.hidden = true;
+			button.addEventListener('click', function () {
+				result.hidden = false;
+				result.className = 'checkResult';
+				result.textContent = 'Checking\u2026';
+				api('POST', 'tls/check', { keyStore: onScreen('keyStoreName'), password: onScreen('keyStorePassword'), type: onScreen('keyStoreType') })
+					.then(function (resp) {
+						var r = resp.data;
+						result.textContent = '';
+						if (resp.status !== 200 || !r) {
+							result.className = 'checkResult bad';
+							result.textContent = (r && r.message) || 'The check could not be made.';
+							return;
+						}
+						var ok = r.found && r.opened && !r.problem;
+						result.className = 'checkResult ' + (ok ? 'ok' : 'bad');
+						result.appendChild(make('p', ok ? 'The key store opens with that password.' : r.problem));
+						(r.certificates || []).forEach(function (c) {
+							var line = c.alias + ': ' + c.subject + (c.notAfter ? ', good until ' + c.notAfter : '');
+							if (c.notAfter) {
+								line += c.daysLeft < 0 ? ' (expired ' + (-c.daysLeft) + ' days ago)' : ' (' + c.daysLeft + ' days left)';
+							}
+							if (!c.privateKey) { line += ', no private key'; }
+							result.appendChild(make('p', line, 'certificate' + (c.daysLeft < 0 || c.daysLeft < 30 ? ' soon' : '')));
+						});
+					}, function () {
+						result.className = 'checkResult bad';
+						result.textContent = 'The check could not be made.';
+					});
+			});
+			box.appendChild(button);
+			box.appendChild(result);
+			return box;
+		}
+
 		// settings that say they belong to a group are shown under its heading, the groups in the order they first appear
 		function addAll(parent, list) {
 			var order = [];
@@ -418,7 +474,11 @@
 			order.sort(function (a, b) { return (a === '') - (b === ''); });
 			order.forEach(function (name) {
 				if (name !== '') { parent.appendChild(make('h4', name, 'settingSection')); }
-				list.forEach(function (s) { if ((s.section || '') === name) { parent.appendChild(field(s)); } });
+				var members = list.filter(function (s) { return (s.section || '') === name; });
+				members.forEach(function (s) { parent.appendChild(field(s)); });
+				if (name === 'TLS' && members.some(function (s) { return endsWith(s.key, 'keyStoreName'); })) {
+					parent.appendChild(keyStoreCheck());
+				}
 			});
 		}
 		addAll(root, basic);

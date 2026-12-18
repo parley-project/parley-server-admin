@@ -252,6 +252,8 @@ public class ApiServlet extends HttpServlet {
 				throw new ManagerException(403, "Only administrators of the primary domain can sign in here");
 			}
 			send(res, 200, Map.of("signedIn", true));
+		} else if (p.length == 2 && p[0].equals("tls") && p[1].equals("check")) {
+			checkKeyStore(req, res);
 		} else if (p.length == 2 && p[0].equals("manager") && p[1].equals("start")) {
 			ManagerLauncher launcher = launcher();
 			if (launcher == null) {
@@ -738,6 +740,32 @@ public class ApiServlet extends HttpServlet {
 		out.put("values", held);
 		out.put("settings", settings);
 		out.put("servers", store().list().size());
+		send(res, 200, out);
+	}
+
+	/**
+	 * Open a key store for the page: the file, password and type as they are on the screen (a blank field is already filled
+	 * in by the page from the group or the global settings). Nothing is saved; the answer never holds the password.
+	 */
+	private void checkKeyStore(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
+		Map<String, Object> body = body(req);
+		ServerManagerMBean.KeyStoreCheck r = manager(req).checkKeyStore(text(body.get("keyStore")), text(body.get("password")), text(body.get("type")));
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("found", r.isFound());
+		out.put("opened", r.isOpened());
+		out.put("problem", r.getProblem());
+		List<Map<String, Object>> certs = new ArrayList<>();
+		for (ServerManagerMBean.CertificateInfo c : r.getCertificates()) {
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("alias", c.getAlias());
+			m.put("subject", c.getSubject());
+			m.put("issuer", c.getIssuer());
+			m.put("notAfter", c.getNotAfter());
+			m.put("daysLeft", c.getDaysLeft());
+			m.put("privateKey", c.isPrivateKey());
+			certs.add(m);
+		}
+		out.put("certificates", certs);
 		send(res, 200, out);
 	}
 
