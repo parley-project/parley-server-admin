@@ -35,7 +35,7 @@ both read it.
 
 The application's context file (in Tomcat, `conf/Catalina/localhost/parley-server-admin.xml`, which needs no restart) has
 at most **one** parameter, `PARLEY_CONF`, the same name and meaning as the environment variable the process reads: the Parley
-file (`parley.properties`), whose folder holds the settings files. Without it the folder is the one the process uses
+file (`parley.properties`; a path or a `filesource:` address, and the file itself need not exist), whose folder holds the settings files. Without it the folder is the one the process uses
 (`$PARLEY_CONF`, else `/etc/parley` or `%ProgramData%\Parley`), so a machine that sets the environment variable needs no
 context parameter at all.
 

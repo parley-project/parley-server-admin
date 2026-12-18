@@ -77,6 +77,21 @@ class DeploySettingsTest {
 		assertEquals("", both.missingMessage());
 	}
 
+	/** the Parley file may be named by a file source address, as everything else in Parley can be */
+	@Test
+	void theParleyFileMayBeAFileSourceAddress() throws IOException {
+		deployed(DeploySettings.DATA_STORE + "=/by/url", DeploySettings.REGISTRY + "=x.Registry");
+		String url = us.bringardner.parley.files.FileSource.of(folder.resolve("parley.properties").toFile()).toURL().toString();
+		assertTrue(url.startsWith("filesource:"), url);
+		DeploySettings d = DeploySettings.of(url);
+		assertEquals("/by/url", d.getDataStore());
+		assertTrue(d.isComplete(), d.missingMessage());
+		// a file that is not there says where it looked, as the path it is and not as a path made from the address
+		Path other = Files.createDirectory(folder.resolve("elsewhere"));
+		String missing = DeploySettings.of(us.bringardner.parley.files.FileSource.of(other.resolve("parley.properties").toFile()).toURL().toString()).missingMessage();
+		assertTrue(missing.contains(other.resolve(ServerManagerMain.SETTINGS_FILE).toString()), missing);
+	}
+
 	@Test
 	void aFileThatIsNotThereIsAllMissing() {
 		DeploySettings d = DeploySettings.of(folder.resolve("parley.properties").toString());

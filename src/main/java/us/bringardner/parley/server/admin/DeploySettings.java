@@ -1,11 +1,9 @@
 package us.bringardner.parley.server.admin;
 
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -15,6 +13,7 @@ import java.util.Properties;
 import java.util.TreeMap;
 
 import us.bringardner.parley.files.FileSource;
+import us.bringardner.parley.files.FileSourceFactory;
 import us.bringardner.parley.net.server.ServerManagerMain;
 import us.bringardner.parley.plugin.PluginFolders;
 
@@ -98,21 +97,27 @@ public final class DeploySettings {
 	 * The values a deployer gave, from the file {@value ServerManagerMain#SETTINGS_FILE} in the settings folder, each name
 	 * overridden by a system property of that name.
 	 *
-	 * @param conf the Parley file the context file names ({@value #PARLEY_CONF}), whose folder holds the settings files;
+	 * @param conf the Parley file the context file names ({@value #PARLEY_CONF}), a path or a file source address, whose folder
+	 *        holds the settings files (the file itself need not exist, only its folder matters);
 	 *        null or empty for the folder the process that runs the servers uses
 	 */
 	public static DeploySettings of(String conf) {
-		File folder = conf == null || conf.trim().isEmpty()
-				? new File(PluginFolders.confDir()) : new File(conf.trim()).getAbsoluteFile().getParentFile();
-		File where = new File(folder, ServerManagerMain.SETTINGS_FILE);
 		Properties p = new Properties();
+		String where = "";
 		String problem = "";
-		if (where.isFile()) {
-			try (InputStream in = Files.newInputStream(where.toPath())) {
-				p.load(new InputStreamReader(in, StandardCharsets.UTF_8));
-			} catch (IOException e) {
-				problem = " (it can't be read: " + e.getMessage() + ")";
+		try {
+			// a path or a file source address, whichever the deployer wrote
+			FileSource folder = conf == null || conf.trim().isEmpty()
+					? FileSource.of(PluginFolders.confDir()) : FileSource.of(conf.trim()).getParentFile();
+			FileSource file = folder.getChild(ServerManagerMain.SETTINGS_FILE);
+			where = FileSourceFactory.safe(file.toString());
+			if (file.isFile()) {
+				try (InputStream in = file.getInputStream()) {
+					p.load(new InputStreamReader(in, StandardCharsets.UTF_8));
+				}
 			}
+		} catch (IOException | RuntimeException e) {
+			problem = " (it can't be read: " + e.getMessage() + ")";
 		}
 		Map<String, String> all = new LinkedHashMap<>();
 		for (String name : p.stringPropertyNames()) {
@@ -124,7 +129,7 @@ public final class DeploySettings {
 				all.put(name, System.getProperty(name));
 			}
 		}
-		return new DeploySettings(all.get(DATA_STORE), all, all, where.getPath() + problem);
+		return new DeploySettings(all.get(DATA_STORE), all, all, where + problem);
 	}
 
 	/** @return the value of a setting: a system property, else the file, else the default */
