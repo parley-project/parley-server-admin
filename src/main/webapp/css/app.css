@@ -308,7 +308,14 @@ a.button:hover { background: linear-gradient(90deg, var(--button-hover-from), va
 .steps li { padding: 2px 12px; border: 1px solid var(--accent); border-radius: 999px; color: var(--muted); }
 .steps li.here { font-weight: 600; background: var(--selection); color: var(--selection-text); border-color: transparent; }
 table.list { width: 100%; border-collapse: collapse; background: var(--field); color: var(--field-text); border: 1px solid var(--accent); }
-.settingSection { margin: 22px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line, #ddd); font-size: 13px; font-weight: 600; text-transform: none; }
+/* a section of settings is a box; the column is kept to a readable width and a field is only as wide as its setting needs */
+.settingsForm { max-width: 900px; margin-top: 12px; }
+.settingBox { margin: 0 0 16px; padding: 4px 14px 2px; border: 1px solid var(--accent); border-radius: var(--radius); background: color-mix(in srgb, var(--field) 35%, transparent); }
+.settingSection { margin: 0 -14px 12px; padding: 7px 14px; border-bottom: 1px solid var(--accent); border-radius: var(--radius) var(--radius) 0 0; background: color-mix(in srgb, var(--selection) 22%, transparent); font-size: 15px; font-weight: 600; text-transform: none; }
+.card .setting.short input[type=text], .card .setting.short input[type=number], .card .setting.short select { width: 14em; max-width: 100%; }
+.card .setting.medium input[type=text], .card .setting.medium input[type=password], .card .setting.medium select { width: 100%; max-width: 40em; }
+.card .setting.wide input[type=text], .card .setting.wide textarea { width: 100%; }
+.setting.medium .row { max-width: 40em; }
 .setting { margin: 0 0 14px; }
 .setting label { margin: 0 0 3px; }
 .setting .req { color: var(--bad); margin-left: 4px; }

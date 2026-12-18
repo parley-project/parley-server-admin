@@ -378,12 +378,19 @@
 	function settingsForm(settings, values, opts) {
 		opts = opts || {};
 		var inherited = opts.inherited || {};
-		var root = make('div');
+		var root = make('div', null, 'settingsForm');
 		var fields = {};
 		var advancedBox = make('div');
 
+		function widthOf(type) {
+			if (type === 'whole_number' || type === 'time_span' || type === 'true_false' || type === 'choice') { return 'short'; }
+			if (type === 'list' || type === 'records') { return 'wide'; }
+			return 'medium';
+		}
+
 		function field(s) {
-			var wrap = make('div', null, 'setting');
+			// how wide the field is follows the kind of setting: a number or a choice needs little room, a path more
+			var wrap = make('div', null, 'setting ' + widthOf(s.type));
 			var id = 'f-' + s.key;
 			var label = make('label', s.label);
 			label.setAttribute('for', id);
@@ -526,12 +533,15 @@
 			});
 			order.sort(function (a, b) { return (a === '') - (b === ''); });
 			order.forEach(function (name) {
-				if (name !== '') { parent.appendChild(make('h4', name, 'settingSection')); }
+				// a section is a box with its heading; settings that name no section are not boxed
+				var into = name !== '' ? make('div', null, 'settingBox') : parent;
+				if (name !== '') { into.appendChild(make('h4', name, 'settingSection')); }
 				var members = list.filter(function (s) { return (s.section || '') === name; });
-				members.forEach(function (s) { parent.appendChild(field(s)); });
+				members.forEach(function (s) { into.appendChild(field(s)); });
 				if (name === 'TLS' && members.some(function (s) { return endsWith(s.key, 'keyStoreName'); })) {
-					parent.appendChild(keyStoreCheck());
+					into.appendChild(keyStoreCheck());
 				}
+				if (into !== parent) { parent.appendChild(into); }
 			});
 		}
 		addAll(root, basic);
