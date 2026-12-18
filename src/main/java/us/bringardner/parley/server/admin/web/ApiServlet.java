@@ -304,6 +304,7 @@ public class ApiServlet extends HttpServlet {
 				send(res, 422, Map.of("problems", problems));
 				return;
 			}
+			keepSecrets(m, "setup-" + name.trim(), values);
 			Setup s = store().create(e.getId(), name.trim(), groupId, kept(e, values, groupValues(groupId)));
 			try {
 				List<Map<String, String>> refused = push(m, e, s, groupValues(groupId));
@@ -400,6 +401,7 @@ public class ApiServlet extends HttpServlet {
 				send(res, 422, Map.of("problems", problems));
 				return;
 			}
+			keepSecrets(m, "setup-" + current.getId(), values);
 			Setup changed = new Setup(current.getId(), current.getKind(), name.trim(), groupId,
 					kept(e, values, groupValues(groupId)));
 			// the process first: what it refuses is not saved
@@ -438,6 +440,7 @@ public class ApiServlet extends HttpServlet {
 					send(res, 422, Map.of("problems", problems));
 					return;
 				}
+				keepSecrets(m, "group-" + current.getId(), shared);
 				// each member gets what it now has, before the group is saved
 				for (Setup s : store().list()) {
 					if (!s.getGroup().equals(current.getId())) {
@@ -744,6 +747,26 @@ public class ApiServlet extends HttpServlet {
 	}
 
 	/**
+	 * A key store password typed in the page is never kept as typed: the manager keeps it in an owner-only file and the setting
+	 * holds the reference to it (decision T238, T239). A value that already is a reference is left as it is. This runs only when the
+	 * values are being saved, after they have been checked; the check button uses what is typed without keeping anything.
+	 */
+	private static void keepSecrets(ServerManagerMBean m, String name, Map<String, String> values) throws ManagerException {
+		for (Map.Entry<String, String> e : values.entrySet()) {
+			String key = e.getKey();
+			String v = e.getValue() == null ? "" : e.getValue().trim();
+			boolean password = key.equals("keyStorePassword") || key.endsWith(".keyStorePassword");
+			if (password && !v.isEmpty() && v.charAt(0) != '@') {
+				try {
+					e.setValue(m.storeSecret(name, v));
+				} catch (IllegalStateException | IllegalArgumentException ex) {
+					throw new ManagerException(409, ex.getMessage());
+				}
+			}
+		}
+	}
+
+	/**
 	 * Open a key store for the page: the file, password and type as they are on the screen (a blank field is already filled
 	 * in by the page from the group or the global settings). Nothing is saved; the answer never holds the password.
 	 */
@@ -811,6 +834,7 @@ public class ApiServlet extends HttpServlet {
 			send(res, 422, Map.of("problems", problems));
 			return;
 		}
+		keepSecrets(m, "global", shared);
 		// each server gets what it now has, before the settings are kept
 		for (Setup s : store().list()) {
 			ServerModel e = ServerModel.of(m, s.getKind());

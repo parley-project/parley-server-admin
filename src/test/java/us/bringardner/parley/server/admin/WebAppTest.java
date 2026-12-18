@@ -353,6 +353,23 @@ class WebAppTest {
 		assertFalse(r.body.contains("never-shown-pw"));
 	}
 
+	/** Decision (Dec 18 2026, T238, T239): a key store password typed in the page is kept as a reference to an owner-only file */
+	@Test
+	void aTypedKeyStorePasswordIsSavedAsAReferenceAndNeverAsTyped() throws Exception {
+		Response put = send("PUT", "/api/global", "{\"settings\":{\"keyStorePassword\":\"typed-in-the-page\"}}");
+		assertEquals(200, put.statusCode, put.body);
+		Response got = get("/api/global");
+		assertFalse(got.body.contains("typed-in-the-page"), "the password is not given back");
+		JsonNode values = JSON.readTree(got.body).get("values");
+		String held = values.get("keyStorePassword").asText();
+		assertTrue(held.startsWith("@file:"), held);
+		assertTrue(held.contains("global.pw"), held);
+		// saving the form again, with the reference it shows, keeps the same reference
+		Response again = send("PUT", "/api/global", "{\"settings\":{\"keyStorePassword\":\"" + held + "\"}}");
+		assertEquals(200, again.statusCode, again.body);
+		assertEquals(held, JSON.readTree(get("/api/global").body).get("values").get("keyStorePassword").asText());
+	}
+
 	/** Decision (Dec 18 2026, T235): a setting says which group it belongs to, and the process passes it on to the page */
 	@Test
 	void aSettingSaysWhichGroupOfSettingsItBelongsTo() throws Exception {
