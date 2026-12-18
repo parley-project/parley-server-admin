@@ -4,15 +4,34 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
-/** What a deployer gives: a data store and a user registry, from the context file first, then system properties. */
+import us.bringardner.parley.net.server.ServerManagerMain;
+
+/**
+ * What a deployer gives: a data store and a user registry, from the settings file of the process that runs the servers (found
+ * through the one context parameter PARLEY_CONF), a system property winning over the file.
+ */
 class DeploySettingsTest {
+
+	@TempDir
+	Path folder;
+
+	/** a Parley file, and the settings file of the process beside it, as a deployer has them; what PARLEY_CONF is set to */
+	private String deployed(String... lines) throws IOException {
+		Files.writeString(folder.resolve(ServerManagerMain.SETTINGS_FILE), String.join("\n", lines) + "\n", StandardCharsets.UTF_8);
+		return folder.resolve("parley.properties").toString();
+	}
 
 	private String savedStore;
 	private String savedRegistry;
@@ -40,30 +59,48 @@ class DeploySettingsTest {
 	}
 
 	@Test
-	void bothAreNeededAndTheMissingOneIsNamed() {
-		DeploySettings none = DeploySettings.of(Map.of());
-		assertFalse(none.isComplete());
-		assertEquals(2, none.missing().size());
-		assertTrue(none.missingMessage().contains(DeploySettings.DATA_STORE));
-		assertTrue(none.missingMessage().contains(DeploySettings.REGISTRY));
+	void bothAreNeededAndTheMissingOneIsNamed() throws IOException {
+		String none = deployed("parley.manager.jmxPort=9020");
+		DeploySettings d = DeploySettings.of(none);
+		assertFalse(d.isComplete());
+		assertEquals(2, d.missing().size());
+		assertTrue(d.missingMessage().contains(DeploySettings.DATA_STORE));
+		assertTrue(d.missingMessage().contains(DeploySettings.REGISTRY));
+		assertTrue(d.missingMessage().contains(ServerManagerMain.SETTINGS_FILE), "it says which file to set them in: " + d.missingMessage());
 
-		DeploySettings storeOnly = DeploySettings.of(Map.of(DeploySettings.DATA_STORE, "/var/lib/parley"));
+		DeploySettings storeOnly = DeploySettings.of(deployed(DeploySettings.DATA_STORE + "=/var/lib/parley"));
 		assertEquals(1, storeOnly.missing().size());
 		assertTrue(storeOnly.missing().get(0).contains(DeploySettings.REGISTRY));
 
-		DeploySettings both = DeploySettings.of(Map.of(DeploySettings.DATA_STORE, "/var/lib/parley", DeploySettings.REGISTRY, "x.Registry"));
+		DeploySettings both = DeploySettings.of(deployed(DeploySettings.DATA_STORE + "=/var/lib/parley", DeploySettings.REGISTRY + "=x.Registry"));
 		assertTrue(both.isComplete());
 		assertEquals("", both.missingMessage());
 	}
 
 	@Test
-	void theContextFileWinsOverASystemProperty() {
+	void aFileThatIsNotThereIsAllMissing() {
+		DeploySettings d = DeploySettings.of(folder.resolve("parley.properties").toString());
+		assertEquals(2, d.missing().size());
+		assertTrue(d.missingMessage().contains(folder.resolve(ServerManagerMain.SETTINGS_FILE).toString()), d.missingMessage());
+	}
+
+	@Test
+	void aSystemPropertyWinsOverTheFileAsItDoesForTheProcess() throws IOException {
+		String conf = deployed(DeploySettings.DATA_STORE + "=/from/file", DeploySettings.REGISTRY + "=from.File", DeploySettings.REGISTRY + ".url=jdbc:file");
+		assertEquals("/from/file", DeploySettings.of(conf).getDataStore());
 		System.setProperty(DeploySettings.DATA_STORE, "/from/property");
-		System.setProperty(DeploySettings.REGISTRY, "from.Property");
-		assertEquals("/from/property", DeploySettings.of(Map.of()).getDataStore());
-		DeploySettings both = DeploySettings.of(Map.of(DeploySettings.DATA_STORE, "/from/context"));
-		assertEquals("/from/context", both.getDataStore());
-		assertEquals("from.Property", both.getRegistry().get(DeploySettings.REGISTRY), "a value the context lacks comes from the property");
+		DeploySettings d = DeploySettings.of(conf);
+		assertEquals("/from/property", d.getDataStore());
+		assertEquals("from.File", d.getRegistry().get(DeploySettings.REGISTRY), "a value the property lacks comes from the file");
+		assertEquals("jdbc:file", d.getRegistry().get(DeploySettings.REGISTRY + ".url"));
+	}
+
+	@Test
+	void thePortAndTheSystemServiceFlagComeFromTheSameFile() throws IOException {
+		DeploySettings d = DeploySettings.of(deployed(DeploySettings.JMX_PORT + "=9055", DeploySettings.SYSTEM_MANAGER + "=true"));
+		assertEquals("9055", d.get(DeploySettings.JMX_PORT, "9020"));
+		assertEquals("true", d.get(DeploySettings.SYSTEM_MANAGER, "false"));
+		assertEquals("9020", DeploySettings.of(deployed("a=b")).get(DeploySettings.JMX_PORT, "9020"), "the default when the file has none");
 	}
 
 	@Test
@@ -71,7 +108,7 @@ class DeploySettingsTest {
 		DeploySettings d = new DeploySettings(" /store ", Map.of(DeploySettings.REGISTRY, "x.Registry", DeploySettings.REGISTRY + ".url", "jdbc:x",
 				DeploySettings.REGISTRY + ".password", "pw", "parley.other", "no", DeploySettings.REGISTRY + "x", "no"));
 		Map<String, String> passed = d.forManager();
-		assertEquals("/store", passed.get(DeploySettings.MANAGER_DATA_STORE));
+		assertEquals("/store", passed.get(DeploySettings.DATA_STORE));
 		assertEquals("jdbc:x", passed.get(DeploySettings.REGISTRY + ".url"));
 		assertEquals("pw", passed.get(DeploySettings.REGISTRY + ".password"));
 		assertFalse(passed.containsKey("parley.other"));

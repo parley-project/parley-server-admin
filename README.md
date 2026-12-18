@@ -29,42 +29,49 @@ differ from what the server would have anyway: its default, or its group's value
 
 ### What the deployer gives it
 
-The application keeps nothing on the disk it runs on. Whoever deploys it gives it two things, as context parameters in the
-application's context file outside the war (in Tomcat, `conf/Catalina/localhost/parley-server-admin.xml`, which needs no
-restart) or as system properties; the context file wins:
+The application keeps nothing on the disk it runs on. It reads what the deployer gives it from **the same file as the
+process that runs the servers**: `parley-manager.properties` in Parley's settings folder. One set of values is one file, and
+both read it.
 
-1. **`parley.admin.dataStore`**: where the data store is, a path or a `filesource:` address.
-2. **`parley.iam.registry`** and the registry's own settings (`parley.iam.registry.file` for a users file, a database's URL
-   and password, ...): the user registry that says who may sign in. It is the only thing that has to be on the local disk,
-   unless it is a database.
+The application's context file (in Tomcat, `conf/Catalina/localhost/parley-server-admin.xml`, which needs no restart) has
+at most **one** parameter, `PARLEY_CONF`, the same name and meaning as the environment variable the process reads: the Parley
+file (`parley.properties`), whose folder holds the settings files. Without it the folder is the one the process uses
+(`$PARLEY_CONF`, else `/etc/parley` or `%ProgramData%\Parley`), so a machine that sets the environment variable needs no
+context parameter at all.
 
 ```xml
 <Context>
-  <Parameter name="parley.admin.dataStore" value="/var/lib/parley/admin" override="false"/>
-  <Parameter name="parley.iam.registry" value="us.bringardner.parley.net.server.FileUserRegistry" override="false"/>
-  <Parameter name="parley.iam.registry.file" value="/etc/parley/users.txt" override="false"/>
-  <Parameter name="parley.admin.systemManager" value="true" override="false"/>
+  <Parameter name="PARLEY_CONF" value="/etc/parley/parley.properties" override="false"/>
 </Context>
 ```
 
-Without either of the two the application does nothing: every call is refused and the page says which value is missing. Set
-it in the context file and reload the application.
+The file holds, by the names the process reads them under (a `-D` system property of the same name wins over the file):
+
+1. **`parley.manager.dataStore`**: where the data store is, a path or a `filesource:` address.
+2. **`parley.iam.registry`** and the registry's own settings (`parley.iam.registry.file` for a users file, a database's URL
+   and password, ...): the user registry that says who may sign in. It is the only thing that has to be on the local disk,
+   unless it is a database.
+3. Optionally **`parley.manager.jmxPort`**: the port of the process (9020), and **`parley.admin.systemManager=true`**
+   where a system service starts it (below).
+
+Without the first two the application does nothing: every call is refused and the page says which value is missing, and in
+which file. Set it there and reload the application. A registry password may be written in the file; it should be readable
+only by the account that runs the process (and the one that runs Tomcat).
 
 ### The process that runs the servers
 
 The servers run in a separate process (`ServerManagerMain`), so they keep running while the application is reloaded or
-Tomcat is restarted. The application reaches it over JMX on this machine's loopback address, port 9020 (`parley.admin.managerPort`).
+Tomcat is restarted. The application reaches it over JMX on this machine's loopback address, port 9020 (`parley.manager.jmxPort`).
 
-- **The process is deployed with the same two values**: `parley.manager.dataStore` and the `parley.iam.registry` settings,
-  in its own settings file (`parley-manager.properties`) or `-D` options. A registry password may be written there; the file
-  should be readable only by the account that runs the process. Nothing is passed from this application to a process that is
-  running: if the two differ, the page shows where, after sign-in, and the process needs a restart.
+- **The process reads the same file**, so the two agree. Nothing is passed from this application to a process that is
+  running: if they differ (a `-D` option on one of them, or the file changed after the process started), the page shows where,
+  after sign-in, and the process needs a restart.
 - **If one answers, the application uses it.** The page says who started it (the system, or this page).
 - **If none answers, the application starts one** from the jars it carries, with the Java that runs it, and gives it its
   own two values on the command line (other users of the machine can see them in the process list). If the start fails, or the
   process stops later, the page shows a **Start** button. There is no Stop button.
 - **Where a system service starts it** (as on a server: `systemctl start parley-manager`), set `parley.admin.systemManager=true`
-  (a context parameter or system property). The application then never starts one and says to start the service.
+  (in the file or as a system property). The application then never starts one and says to start the service.
 
 ### The first administrator
 

@@ -2,6 +2,10 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Changed (2026-12-18: the application reads the manager's settings file)
+
+- **The application reads `parley-manager.properties`, the file the process that runs the servers reads**, in Parley's settings folder, and its context file has at most one parameter, `PARLEY_CONF`, the same name and meaning as the environment variable the process reads (the Parley file, whose folder holds the settings files; without it, the folder the process uses). The context parameters `parley.admin.dataStore`, `parley.iam.registry...`, `parley.admin.managerPort` and `parley.admin.systemManager` are no longer read: the file's names are `parley.manager.dataStore`, `parley.iam.registry...`, `parley.manager.jmxPort` and `parley.admin.systemManager`. A `-D` system property of the same name wins over the file, as it does for the process. The message that says a value is missing names the file to set it in.
+
 ### Changed (2026-12-17: the look of Parley Mail Admin)
 
 - **The page has the look of Parley Mail Admin**: swing-widgets' themes (Gold, Dark, Light, Copper, Sage, Ocean, Slate, Plum; the choice is kept by the browser), a side with the logo and the links to what is installed and to installing a server, a top bar with the title, the theme and Sign out, panels with a header bar and gradient buttons. The page's own `css/app.css` carries it; `parley-look/look.css` and `look.js` (and their Look and feel dialog) are no longer used here. The pages, their order and the names of their links are the same.

@@ -24,14 +24,14 @@ import us.bringardner.parley.net.server.ServerManagerMain;
  * users of the machine can see them, so a machine with other users starts the process as a system service instead.
  * <p>
  * Where a system service starts the process (the machine's own service manager, as on a server), this application must not
- * start a second one: the context parameter or system property {@value #SYSTEM_MANAGER_PROPERTY} says so.
+ * start a second one: the setting {@value #SYSTEM_MANAGER_PROPERTY} (in the settings file or a system property) says so.
  */
 public class ManagerLauncher {
 
 	/** The servlet context attribute that holds the {@link ManagerLauncher} */
 	public static final String ATTRIBUTE = "us.bringardner.parley.server.admin.ManagerLauncher";
 
-	/** The system property (or context parameter) that says a system service starts the process, so this application never does: {@code true} */
+	/** The setting (in the settings file, or a system property) that says a system service starts the process, so this application never does: {@code true} */
 	public static final String SYSTEM_MANAGER_PROPERTY = "parley.admin.systemManager";
 
 	private static final int WAIT_MS = 30_000;
