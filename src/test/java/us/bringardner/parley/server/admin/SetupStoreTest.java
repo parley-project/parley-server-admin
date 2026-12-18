@@ -130,8 +130,39 @@ class SetupStoreTest {
 		List<Setup> list = new SetupStore(folder).list();
 		assertEquals(1, list.size());
 		assertEquals(keep.getId(), list.get(0).getId());
-		assertFalse(folder.getChild(gone.getId() + ".properties").exists());
-		assertTrue(folder.getChild(keep.getId() + ".properties").exists());
+		assertFalse(folder.getChild("ftpserver-" + gone.getId() + ".properties").exists());
+		assertTrue(folder.getChild("ftpserver-" + keep.getId() + ".properties").exists());
+	}
+
+	/** Decision (Dec 18 2026, T260): a settings file is named for what it is for, so a person looking at the folder can tell */
+	@Test
+	void aSettingsFileIsNamedForWhatItIsFor() throws IOException {
+		SetupStore store = new SetupStore(folder);
+		Setup s = store.create("IrcServer", "irc", Map.of("a", "1"));
+		Group g = store.createGroup("suite", Map.of("b", "2"));
+		store.setGlobal(Map.of("c", "3"));
+
+		assertTrue(folder.getChild("ircserver-" + s.getId() + ".properties").exists());
+		assertTrue(folder.getChild("group-" + g.getId() + ".properties").exists());
+		assertTrue(folder.getChild(SetupStore.GLOBAL).exists());
+		assertFalse(folder.getChild(s.getId() + ".properties").exists(), "no file is named by the bare id");
+
+		SetupStore again = new SetupStore(folder);
+		assertEquals("1", again.get(s.getId()).getValues().get("a"));
+		assertEquals("2", again.getGroup(g.getId()).getValues().get("b"));
+		assertEquals("3", again.getGlobal().get("c"));
+
+		store.updateGroup(g.getId(), "suite", Map.of("b", "9"));
+		assertEquals("9", new SetupStore(folder).getGroup(g.getId()).getValues().get("b"));
+		assertTrue(store.deleteGroup(g.getId()));
+		assertFalse(folder.getChild("group-" + g.getId() + ".properties").exists());
+	}
+
+	@Test
+	void aKindWithOddCharactersMakesASafeFileName() {
+		assertEquals("ircserver-x.properties", SetupStore.setupFile("IrcServer", "x"));
+		assertEquals("us.bringardnerftp.ftpserver-x.properties", SetupStore.setupFile("us.bringardner/ftp.FtpServer", "x"));
+		assertEquals("server-x.properties", SetupStore.setupFile("", "x"));
 	}
 
 	@Test

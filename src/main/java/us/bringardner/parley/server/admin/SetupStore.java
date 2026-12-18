@@ -19,8 +19,8 @@ import us.bringardner.parley.files.FileSource;
 /**
  * The admin's own record of what is installed. A folder holds one file, {@value #INDEX}, with one line for each
  * installed server: {@code uuid,kind,name,group}, the name written so that it holds no comma or line break (URL
- * encoded) and the group the id of a group or empty, and one settings file, {@code <uuid>.properties}, for each. The
- * groups are in {@value #GROUPS}, one line {@code uuid,name} for each, with one settings file for each as well. The global settings, which every installed server gets, are in {@value #GLOBAL}. The settings file holds only the settings that were set;
+ * encoded) and the group the id of a group or empty, and one settings file, {@code <kind>-<uuid>.properties} (such as {@code ircserver-<uuid>.properties}), for each. The
+ * groups are in {@value #GROUPS}, one line {@code uuid,name} for each, with one settings file {@code group-<uuid>.properties} for each as well. The global settings, which every installed server gets, are in {@value #GLOBAL}. The settings file holds only the settings that were set;
  * a setting that is not in it has the server's default. The UUID is the identity of an installed server, so a rename
  * changes the index and nothing else.
  */
@@ -57,7 +57,7 @@ public class SetupStore {
 		try {
 			List<Setup> ret = new ArrayList<>();
 			for (String[] line : readIndex()) {
-				ret.add(new Setup(line[0], line[1], line[2], line[3], readValues(line[0])));
+				ret.add(new Setup(line[0], line[1], line[2], line[3], readValues(setupFile(line[1], line[0]))));
 			}
 			return ret;
 		} catch (IOException e) {
@@ -97,7 +97,7 @@ public class SetupStore {
 		try {
 			String id = UUID.randomUUID().toString();
 			List<String[]> index = readIndex();
-			writeValues(id, values);
+			writeValues(setupFile(kind, id), values);
 			index.add(new String[] { id, kind, name, group == null ? "" : group });
 			writeIndex(index);
 			return new Setup(id, kind, name, group, values);
@@ -127,7 +127,7 @@ public class SetupStore {
 			List<String[]> index = readIndex();
 			for (String[] line : index) {
 				if (line[0].equals(id)) {
-					writeValues(id, values);
+					writeValues(setupFile(line[1], id), values);
 					line[2] = name;
 					line[3] = group == null ? "" : group;
 					writeIndex(index);
@@ -150,9 +150,10 @@ public class SetupStore {
 			List<String[]> index = readIndex();
 			for (int i = 0; i < index.size(); i++) {
 				if (index.get(i)[0].equals(id)) {
+					String kind = index.get(i)[1];
 					index.remove(i);
 					writeIndex(index);
-					removeValues(id);
+					removeValues(setupFile(kind, id));
 					return true;
 				}
 			}
@@ -185,7 +186,7 @@ public class SetupStore {
 					}
 					groups.remove(i);
 					writeGroups(groups);
-					removeValues(id);
+					removeValues(groupFile(id));
 					return true;
 				}
 			}
@@ -195,8 +196,23 @@ public class SetupStore {
 		}
 	}
 
-	private void removeValues(String id) throws IOException {
-		FileSource file = folder.getChild(id + ".properties");
+	/**
+	 * The name of the file that holds the settings of an installed server: its kind, so that a person looking at the
+	 * folder knows what it is for, then its id, such as {@code ircserver-4ae476d8-....properties}. The kind is made lower case
+	 * and keeps only letters, digits and {@code . _}.
+	 */
+	static String setupFile(String kind, String id) {
+		String k = kind == null ? "" : kind.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9._]", "");
+		return (k.isEmpty() ? "server" : k) + "-" + id + ".properties";
+	}
+
+	/** The name of the file that holds the settings a group shares, such as {@code group-4ae476d8-....properties} */
+	static String groupFile(String id) {
+		return "group-" + id + ".properties";
+	}
+
+	private void removeValues(String fileName) throws IOException {
+		FileSource file = folder.getChild(fileName);
 		if (file.exists() && !file.delete()) {
 			throw new IOException("Can't delete " + file);
 		}
@@ -205,7 +221,7 @@ public class SetupStore {
 	/** @return the global settings, by bare key; empty when none was given */
 	public synchronized Map<String, String> getGlobal() {
 		try {
-			return readValues("global");
+			return readValues(GLOBAL);
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}
@@ -214,7 +230,7 @@ public class SetupStore {
 	/** Keep the global settings, by bare key; they replace what was kept */
 	public synchronized void setGlobal(Map<String, String> values) {
 		try {
-			writeValues("global", values);
+			writeValues(GLOBAL, values);
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}
@@ -225,7 +241,7 @@ public class SetupStore {
 		try {
 			List<Group> ret = new ArrayList<>();
 			for (String[] line : readGroups()) {
-				ret.add(new Group(line[0], line[1], readValues(line[0])));
+				ret.add(new Group(line[0], line[1], readValues(groupFile(line[0]))));
 			}
 			return ret;
 		} catch (IOException e) {
@@ -252,7 +268,7 @@ public class SetupStore {
 		try {
 			String id = UUID.randomUUID().toString();
 			List<String[]> groups = readGroups();
-			writeValues(id, values);
+			writeValues(groupFile(id), values);
 			groups.add(new String[] { id, name });
 			writeGroups(groups);
 			return new Group(id, name, values);
@@ -267,7 +283,7 @@ public class SetupStore {
 			List<String[]> groups = readGroups();
 			for (String[] line : groups) {
 				if (line[0].equals(id)) {
-					writeValues(id, values);
+					writeValues(groupFile(id), values);
 					line[1] = name;
 					writeGroups(groups);
 					return new Group(id, name, values);
@@ -344,9 +360,9 @@ public class SetupStore {
 		replace(folder.getChild(INDEX), buf.toString().getBytes(StandardCharsets.UTF_8));
 	}
 
-	private Map<String, String> readValues(String id) throws IOException {
+	private Map<String, String> readValues(String fileName) throws IOException {
 		Map<String, String> ret = new LinkedHashMap<>();
-		FileSource file = folder.getChild(id + ".properties");
+		FileSource file = folder.getChild(fileName);
 		if (file.exists()) {
 			Properties p = new Properties();
 			try (InputStream in = file.getInputStream()) {
@@ -359,12 +375,12 @@ public class SetupStore {
 		return ret;
 	}
 
-	private void writeValues(String id, Map<String, String> values) throws IOException {
+	private void writeValues(String fileName, Map<String, String> values) throws IOException {
 		Properties p = new Properties();
 		values.forEach(p::setProperty);
 		java.io.StringWriter w = new java.io.StringWriter();
 		p.store(w, null);
-		replace(folder.getChild(id + ".properties"), w.toString().getBytes(StandardCharsets.UTF_8));
+		replace(folder.getChild(fileName), w.toString().getBytes(StandardCharsets.UTF_8));
 	}
 
 	/** write beside the file and move it into place, so a file is never half written */
