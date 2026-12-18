@@ -870,6 +870,52 @@ class WebAppTest {
 	}
 
 	@Test
+	void theProcessTheSystemStartedIsNotEndedFromThePage() throws Exception {
+		java.util.concurrent.atomic.AtomicInteger ended = new java.util.concurrent.atomic.AtomicInteger();
+		manager.setShutdownAction(ended::incrementAndGet);
+		try {
+			Response r = send("POST", "/api/manager/shutdown", "{}");
+			assertEquals(409, r.statusCode());
+			assertTrue(JSON.readTree(r.body()).get("message").asText().contains("system"), r.body());
+			assertEquals(0, ended.get());
+			assertTrue(JSON.readTree(get("/api/manager").body()).get("signedIn").asBoolean(), "still signed in");
+		} finally {
+			manager.setShutdownAction(null);
+		}
+	}
+
+	@Test
+	void theProcessThePageStartedIsEndedAndThePageSignsOut() throws Exception {
+		java.util.concurrent.atomic.AtomicInteger ended = new java.util.concurrent.atomic.AtomicInteger();
+		String before = manager.getStartedBy();
+		manager.setStartedBy(ServerManager.STARTED_BY_ADMIN);
+		manager.setShutdownAction(ended::incrementAndGet);
+		try {
+			Response r = send("POST", "/api/manager/shutdown", "{}");
+			assertEquals(200, r.statusCode(), r.body());
+			assertTrue(JSON.readTree(r.body()).get("ended").asBoolean());
+			assertEquals(1, ended.get());
+			assertEquals(401, get("/api/servers").statusCode(), "the page is signed out");
+		} finally {
+			manager.setShutdownAction(null);
+			manager.setStartedBy(before);
+		}
+	}
+
+	@Test
+	void aProcessThatCanNotEndItselfSaysSo() throws Exception {
+		String before = manager.getStartedBy();
+		manager.setStartedBy(ServerManager.STARTED_BY_ADMIN);
+		try {
+			Response r = send("POST", "/api/manager/shutdown", "{}");
+			assertEquals(409, r.statusCode());
+			assertTrue(JSON.readTree(r.body()).get("message").asText().contains("process of its own"), r.body());
+		} finally {
+			manager.setStartedBy(before);
+		}
+	}
+
+	@Test
 	void theDataStoreTheDeployerGaveIsOpenedWhenItIsFirstUsed() throws Exception {
 		String where = base.getChild("kept-" + System.nanoTime()).getAbsolutePath().replace("\\", "/");
 		deployedAs(new DeploySettings(where, Map.of(DeploySettings.REGISTRY, "x")));

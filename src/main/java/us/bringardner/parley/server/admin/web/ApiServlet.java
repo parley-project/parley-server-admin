@@ -40,6 +40,8 @@ import us.bringardner.parley.server.admin.SetupStore;
  * <li>{@code POST manager/signin}, body {@code {"user","password"}}: 200, or 401, 403 (not an administrator of the primary
  * domain) or 503 with {@code {"message"}} ({@code POST manager/signout} forgets it)</li>
  * <li>{@code POST manager/start}: starts the process that runs the servers when nothing else is meant to</li>
+ * <li>{@code POST manager/shutdown}: ends the process that runs the servers, and signs out; only when this page started it
+ * (409 {@code {"message"}} when the system did, since the system's service would start it again)</li>
  * <li>{@code GET servers}: {@code {"servers":[{"id","label","description"}]}}</li>
  * <li>{@code GET servers/<id>}: the server and its settings, {@code {"id","label","description","settings":[...]}}</li>
  * <li>{@code POST servers/<id>/check}, body {@code {"group","settings":{name:value}}}: {@code {"problems":[{"key","message"}]}}</li>
@@ -252,6 +254,20 @@ public class ApiServlet extends HttpServlet {
 				return;
 			}
 			send(res, 200, Map.of("started", launcher.start()));
+		} else if (p.length == 2 && p[0].equals("manager") && p[1].equals("shutdown")) {
+			ServerManagerMBean m = manager(req);
+			if (!"admin".equals(m.getStartedBy())) {
+				send(res, 409, Map.of("message", "The system started the process that runs the servers, so the system ends it: stop its service"));
+				return;
+			}
+			try {
+				m.shutdown();
+			} catch (IllegalStateException e) {
+				send(res, 409, Map.of("message", e.getMessage()));
+				return;
+			}
+			access().signOut(req.getSession(true));
+			send(res, 200, Map.of("signedIn", false, "ended", true));
 		} else if (p.length == 2 && p[0].equals("manager") && p[1].equals("signout")) {
 			access().signOut(req.getSession(true));
 			send(res, 200, Map.of("signedIn", false));

@@ -81,6 +81,8 @@
 			// a value that whoever deployed this page must give is missing: nothing can be done until it is, so there is no sign in
 			$('signinForm').hidden = signedIn || !!d.notSetUp;
 			$('signout').hidden = !signedIn;
+			// only a process this page started is this page's to end; one a service started would be started again by it
+			$('shutdown').hidden = !(signedIn && startedBy === 'admin');
 			// the pages and the links to them are for someone who is signed in
 			document.querySelector('.nav').hidden = !signedIn;
 			var differences = signedIn && d.differences ? d.differences : [];
@@ -147,6 +149,18 @@
 			if (r.status !== 200) { problem((r.data && r.data.message) || ('The server answered ' + r.status)); return null; }
 			return refreshManager().then(route);
 		}).catch(function (e) { $('startManager').disabled = false; problem('The process could not be started: ' + e.message); });
+	}
+
+	function shutDown() {
+		if (!window.confirm('End the process that runs the servers? Every server it runs stops.')) { return; }
+		$('shutdown').disabled = true;
+		api('POST', 'manager/shutdown').then(function (r) {
+			$('shutdown').disabled = false;
+			if (r.status !== 200) { problem((r.data && r.data.message) || ('The server answered ' + r.status)); return null; }
+			servers = [];
+			fillServers();
+			return refreshManager().then(route);
+		}).catch(function (e) { $('shutdown').disabled = false; problem('The process could not be ended: ' + e.message); });
 	}
 
 	function signOut() {
@@ -1043,6 +1057,7 @@
 	$('signin').addEventListener('click', signIn);
 	$('startManager').addEventListener('click', startManager);
 	$('signout').addEventListener('click', signOut);
+	$('shutdown').addEventListener('click', shutDown);
 	$('password').addEventListener('keydown', function (e) { if (e.key === 'Enter') { signIn(); } });
 	$('saveGroup').addEventListener('click', saveGroup);
 	$('deleteSetup').addEventListener('click', deleteSetup);
