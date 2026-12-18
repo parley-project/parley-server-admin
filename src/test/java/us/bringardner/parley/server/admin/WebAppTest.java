@@ -341,6 +341,21 @@ class WebAppTest {
 		assertTrue(left.get("group").isNull());
 	}
 
+	/** Decision (Dec 18 2026, T235): a setting says which group it belongs to, and the process passes it on to the page */
+	@Test
+	void aSettingSaysWhichGroupOfSettingsItBelongsTo() throws Exception {
+		assertEquals("Ports", settingEnding(".port").get("section").asText());
+		assertEquals("TLS", settingEnding(".secure").get("section").asText());
+		assertEquals("Who may connect", settingEnding(".maxConnections").get("section").asText());
+		JsonNode global = JSON.readTree(get("/api/global").body());
+		java.util.Map<String, String> by = new java.util.HashMap<>();
+		for (JsonNode s : global.get("settings")) {
+			by.put(s.get("key").asText(), s.has("section") ? s.get("section").asText() : "");
+		}
+		assertEquals("Ports", by.get("backlog"));
+		assertEquals("TLS", by.get("requireTls"));
+	}
+
 	/** Decision (Dec 18 2026, T221 to T223): a setting that is one value for each server is no part of a group */
 	@Test
 	void aGroupDoesNotOfferOrHoldASettingThatIsOneValueForEachServer() throws Exception {

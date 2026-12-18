@@ -408,14 +408,27 @@
 
 		var basic = settings.filter(function (s) { return !s.advanced; });
 		var advanced = settings.filter(function (s) { return s.advanced; });
-		basic.forEach(function (s) { root.appendChild(field(s)); });
+		// settings that say they belong to a group are shown under its heading, the groups in the order they first appear
+		function addAll(parent, list) {
+			var order = [];
+			list.forEach(function (s) {
+				var name = s.section || '';
+				if (order.indexOf(name) < 0) { order.push(name); }
+			});
+			order.sort(function (a, b) { return (a === '') - (b === ''); });
+			order.forEach(function (name) {
+				if (name !== '') { parent.appendChild(make('h4', name, 'settingSection')); }
+				list.forEach(function (s) { if ((s.section || '') === name) { parent.appendChild(field(s)); } });
+			});
+		}
+		addAll(root, basic);
 		if (advanced.length) {
 			var toggle = make('label', null, 'advancedToggle');
 			var box = make('input');
 			box.type = 'checkbox';
 			toggle.appendChild(box);
 			toggle.appendChild(document.createTextNode(' Show the advanced settings (' + advanced.length + '). The defaults suit nearly everyone.'));
-			advanced.forEach(function (s) { advancedBox.appendChild(field(s)); });
+			addAll(advancedBox, advanced);
 			var changed = advanced.some(function (s) {
 				return (values[s.key] !== undefined && values[s.key] !== s['default']) || inherited[s.key] !== undefined;
 			});

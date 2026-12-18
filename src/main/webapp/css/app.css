@@ -308,6 +308,7 @@ a.button:hover { background: linear-gradient(90deg, var(--button-hover-from), va
 .steps li { padding: 2px 12px; border: 1px solid var(--accent); border-radius: 999px; color: var(--muted); }
 .steps li.here { font-weight: 600; background: var(--selection); color: var(--selection-text); border-color: transparent; }
 table.list { width: 100%; border-collapse: collapse; background: var(--field); color: var(--field-text); border: 1px solid var(--accent); }
+.settingSection { margin: 22px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line, #ddd); font-size: 13px; font-weight: 600; text-transform: none; }
 .setting { margin: 0 0 14px; }
 .setting label { margin: 0 0 3px; }
 .setting .req { color: var(--bad); margin-left: 4px; }

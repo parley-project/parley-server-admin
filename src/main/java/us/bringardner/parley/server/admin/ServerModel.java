@@ -101,6 +101,9 @@ public final class ServerModel {
 		m.put("required", d.isRequired());
 		m.put("advanced", d.isAdvanced());
 		m.put("sharable", d.isSharable());
+		if (d.getSection() != null && !d.getSection().isEmpty()) {
+			m.put("section", d.getSection());
+		}
 		if (d.getAllowed() != null && !d.getAllowed().isEmpty()) {
 			m.put("allowed", d.getAllowed());
 		}
