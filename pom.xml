@@ -48,6 +48,12 @@
 			<artifactId>parley-brand</artifactId>
 			<version>${project.version}</version>
 		</dependency>
+		<!-- The file browser the page opens to choose or upload a key store (a jar the page plugs in; see AdminFiles) -->
+		<dependency>
+			<groupId>us.bringardner.parley</groupId>
+			<artifactId>parley-files-viewer-web</artifactId>
+			<version>${project.version}</version>
+		</dependency>
 		<!-- AbstractNetServer, the type of every server the admin installs; the server jars are added to the war (or to its
 		     plugin folder), not named here -->
 		<dependency>

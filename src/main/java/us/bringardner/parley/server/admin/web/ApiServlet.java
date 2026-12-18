@@ -231,6 +231,8 @@ public class ApiServlet extends HttpServlet {
 				groups.add(m);
 			}
 			send(res, 200, Map.of("groups", groups));
+		} else if (p.length == 1 && p[0].equals("browse")) {
+			browse(req, res);
 		} else if (p.length == 1 && p[0].equals("global")) {
 			global(req, res);
 		} else if (p.length == 2 && p[0].equals("groups")) {
@@ -744,6 +746,32 @@ public class ApiServlet extends HttpServlet {
 		out.put("settings", settings);
 		out.put("servers", store().list().size());
 		send(res, 200, out);
+	}
+
+	/**
+	 * The file systems the file browser shows and where each is on the machine, so the page can turn a chosen file into the
+	 * full path a setting needs. A root that is not a folder on this machine's disk has no path.
+	 */
+	private void browse(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
+		manager(req);
+		List<Map<String, Object>> roots = new ArrayList<>();
+		Object attribute = getServletContext().getAttribute(AdminFiles.ATTRIBUTE);
+		if (attribute instanceof AdminFiles) {
+			for (us.bringardner.parley.files.viewer.web.FileRoot r : ((AdminFiles) attribute).roots()) {
+				Map<String, Object> m = new LinkedHashMap<>();
+				m.put("name", r.getName());
+				m.put("readOnly", r.isReadOnly());
+				String base = "";
+				try {
+					base = r.getRoot().toFile().getAbsolutePath();
+				} catch (UnsupportedOperationException e) {
+					// not on this machine's disk: the page says so when a file from it is chosen
+				}
+				m.put("base", base);
+				roots.add(m);
+			}
+		}
+		send(res, 200, Map.of("roots", roots));
 	}
 
 	/**

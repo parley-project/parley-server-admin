@@ -54,6 +54,7 @@ public class AdminContextListener implements ServletContextListener {
 			context.setAttribute(ManagerLauncher.ATTRIBUTE, new ManagerLauncher(((JmxManagerAccess) context.getAttribute(ManagerAccess.ATTRIBUTE)).getPort(),
 					settings, Boolean.parseBoolean(system.trim()), ManagerLauncher.classPathOf(real, getClass().getClassLoader())));
 		}
+		AdminFiles.install(context);
 		// the place that keeps what is installed is opened when it is first used (see ApiServlet)
 	}
 }

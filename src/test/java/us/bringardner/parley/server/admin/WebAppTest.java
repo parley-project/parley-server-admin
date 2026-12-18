@@ -370,6 +370,19 @@ class WebAppTest {
 		assertEquals(held, JSON.readTree(get("/api/global").body).get("values").get("keyStorePassword").asText());
 	}
 
+	/** Decision (Dec 18 2026, T241): the file browser shows the data store (and the folders the deployer names) to a person who has signed in */
+	@Test
+	void theFileBrowserShowsTheDataStoreAndFindsItOnTheDiskForThePage() throws Exception {
+		Response roots = get("/api/browse");
+		assertEquals(200, roots.statusCode, roots.body);
+		JsonNode first = JSON.readTree(roots.body).get("roots").get(0);
+		assertEquals("Data store", first.get("name").asText());
+		assertFalse(first.get("readOnly").asBoolean());
+		assertFalse(first.get("base").asText().isEmpty(), "the page needs the folder on the disk to make the path a server can use");
+		// the viewer's own API is there, and refuses a request that has no sign-in session
+		assertEquals(401, get("/files/api/session").statusCode);
+	}
+
 	/** Decision (Dec 18 2026, T235): a setting says which group it belongs to, and the process passes it on to the page */
 	@Test
 	void aSettingSaysWhichGroupOfSettingsItBelongsTo() throws Exception {

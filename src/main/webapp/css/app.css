@@ -330,3 +330,7 @@ table.list { width: 100%; border-collapse: collapse; background: var(--field); c
 .checkResult.ok { border-color: var(--good, #2e7d32); }
 .checkResult.bad { border-color: var(--bad); }
 .checkResult .certificate.soon { color: var(--bad); }
+
+.fileBrowser { height: 60vh; min-height: 320px; border: 1px solid var(--line, #ddd); border-radius: 6px; overflow: hidden; }
+.setting .row { display: flex; gap: 6px; }
+.setting .row input { flex: 1; }
