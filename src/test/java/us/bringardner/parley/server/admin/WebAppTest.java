@@ -639,6 +639,21 @@ class WebAppTest {
 		throw new AssertionError("no data store setting");
 	}
 
+	/** the page pre-fills the short name, so a person who keeps it sends exactly the default: it must still be kept */
+	@Test
+	void aDataStoreLeftAsTheDefaultIsKeptAndUsed() throws Exception {
+		String data = keyOf("SampleServer", ".dataStore");
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"dflt\",\"settings\":{\""
+				+ data + "\":\"sampleserver\"}}"));
+		assertEquals("sampleserver", manager.settings(id).get(data), "it was not dropped for being the default");
+		assertEquals(200, send("POST", "/api/setups/" + id + "/start", "").statusCode());
+		assertTrue(new java.io.File(store(), "sampleserver").isDirectory());
+		manager.stop(id);
+		// and it can be changed later without losing it
+		assertEquals(200, send("PUT", "/api/setups/" + id, "{\"name\":\"dflt\",\"settings\":{\"" + data + "\":\"sampleserver\"}}").statusCode());
+		assertEquals("sampleserver", manager.settings(id).get(data));
+	}
+
 	@Test
 	void aDataStoreIsAFolderInTheDataStoreOfTheAdministration() throws Exception {
 		String data = keyOf("SampleServer", ".dataStore");

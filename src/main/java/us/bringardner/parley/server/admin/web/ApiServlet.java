@@ -765,7 +765,16 @@ public class ApiServlet extends HttpServlet {
 		for (Map<String, Object> d : e.settings()) {
 			String key = (String) d.get("key");
 			String fromGroup = shared.get(bare.get(key));
-			baseline.put(key, fromGroup != null && !fromGroup.trim().isEmpty() ? fromGroup.trim() : (String) d.get("default"));
+			if (fromGroup == null || fromGroup.trim().isEmpty()) {
+				// the default of a setting that must have a value (the data store) only fills the field in: the server
+				// does nothing with it when the value is not given, so what the person left there is kept
+				if (Boolean.TRUE.equals(d.get("required"))) {
+					continue;
+				}
+				baseline.put(key, (String) d.get("default"));
+			} else {
+				baseline.put(key, fromGroup.trim());
+			}
 		}
 		Map<String, String> ret = new LinkedHashMap<>();
 		values.forEach((k, v) -> {
