@@ -20,7 +20,7 @@ import us.bringardner.parley.files.FileSource;
  * The admin's own record of what is installed. A folder holds one file, {@value #INDEX}, with one line for each
  * installed server: {@code uuid,kind,name,group}, the name written so that it holds no comma or line break (URL
  * encoded) and the group the id of a group or empty, and one settings file, {@code <uuid>.properties}, for each. The
- * groups are in {@value #GROUPS}, one line {@code uuid,name} for each, with one settings file for each as well. The settings file holds only the settings that were set;
+ * groups are in {@value #GROUPS}, one line {@code uuid,name} for each, with one settings file for each as well. The global settings, which every installed server gets, are in {@value #GLOBAL}. The settings file holds only the settings that were set;
  * a setting that is not in it has the server's default. The UUID is the identity of an installed server, so a rename
  * changes the index and nothing else.
  */
@@ -34,6 +34,9 @@ public class SetupStore {
 
 	/** The name of the file that lists the groups */
 	public static final String GROUPS = "groups.txt";
+
+	/** The name of the file that holds the global settings: the ones every installed server gets, by bare key */
+	public static final String GLOBAL = "global.properties";
 
 	private final FileSource folder;
 
@@ -196,6 +199,24 @@ public class SetupStore {
 		FileSource file = folder.getChild(id + ".properties");
 		if (file.exists() && !file.delete()) {
 			throw new IOException("Can't delete " + file);
+		}
+	}
+
+	/** @return the global settings, by bare key; empty when none was given */
+	public synchronized Map<String, String> getGlobal() {
+		try {
+			return readValues("global");
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
+	/** Keep the global settings, by bare key; they replace what was kept */
+	public synchronized void setGlobal(Map<String, String> values) {
+		try {
+			writeValues("global", values);
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
 		}
 	}
 

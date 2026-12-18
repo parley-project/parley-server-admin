@@ -42,7 +42,7 @@
 		$('flash').hidden = !text;
 	}
 	function show(name) {
-		['home', 'wizard', 'setup', 'groupPage'].forEach(function (s) { $(s).hidden = s !== name; });
+		['home', 'wizard', 'setup', 'groupPage', 'globalPage'].forEach(function (s) { $(s).hidden = s !== name; });
 		// the side's link for the page on view
 		var links = document.querySelectorAll('.nav a');
 		for (var i = 0; i < links.length; i++) {
@@ -387,11 +387,16 @@
 				help.push('Allowed: ' + (s.min !== undefined ? s.min : '') + ' to ' + (s.max !== undefined ? s.max : '') + '.');
 			}
 			if (s['default'] !== '') { help.push('Default: ' + s['default']); }
-			if (opts.shared && s.appliesTo) { help.push('Applies to: ' + s.appliesTo.join(', ') + '. A server\u2019s own value wins.'); }
+			if (opts.shared && s.appliesTo) {
+				help.push(opts.global
+					? 'Applies to every server, in a group or not. A group\u2019s value, or a server\u2019s own, wins.'
+					: 'Applies to: ' + s.appliesTo.join(', ') + '. A server\u2019s own value wins.');
+			}
 			if (inh !== undefined) {
+				var source = opts.inheritedFrom && opts.inheritedFrom[s.key] === 'global' ? 'the global settings' : 'the group ' + opts.groupName;
 				help.push(own !== undefined && own !== inh
-					? 'Set here; the group ' + opts.groupName + ' says ' + inh + '.'
-					: 'From the group ' + opts.groupName + '.');
+					? 'Set here; ' + source + ' says ' + inh + '.'
+					: 'From ' + source + '.');
 			}
 			if (help.length) { wrap.appendChild(make('p', help.join(' '), 'help')); }
 			var bad = make('p', '', 'field-problem');
@@ -678,12 +683,26 @@
 				wizard.groupName = r.status === 200 ? r.data.name : '';
 			})
 			: Promise.resolve().then(function () { wizard.groupValues = {}; wizard.groupName = ''; });
+		// every server also gets the global settings, under its group's
+		load = load.then(function () { return api('GET', 'global'); }).then(function (r) {
+			var global = r.status === 200 ? r.data.values : {};
+			wizard.inheritedFrom = {};
+			wizard.detail.settings.forEach(function (s) {
+				var inGroup = wizard.groupValues[s.name] !== undefined && wizard.groupValues[s.name] !== '';
+				if (!inGroup && global[s.name] !== undefined && global[s.name] !== '') { wizard.inheritedFrom[s.key] = 'global'; }
+			});
+			wizard.allValues = Object.assign({}, global);
+			Object.keys(wizard.groupValues).forEach(function (k) {
+				if (wizard.groupValues[k] !== '') { wizard.allValues[k] = wizard.groupValues[k]; }
+			});
+		});
 		load.then(function () {
 			if (wizard.step !== shown) { return; }
 			var box = $('installSettings');
 			box.textContent = '';
 			wizard.form = settingsForm(wizard.detail.settings, wizard.values, {
-				inherited: inheritedFor(wizard.detail.settings, wizard.groupValues), groupName: wizard.groupName });
+				inherited: inheritedFor(wizard.detail.settings, wizard.allValues), groupName: wizard.groupName,
+				inheritedFrom: wizard.inheritedFrom });
 			box.appendChild(wizard.form.element);
 			var check = make('button', 'Check these settings');
 			check.type = 'button';
@@ -714,12 +733,12 @@
 		dl.appendChild(make('dt', 'Group'));
 		dl.appendChild(make('dd', wizard.groupName || 'None'));
 		var settings = wizard.detail.settings;
-		var given = inheritedFor(settings, wizard.groupValues);
+		var given = inheritedFor(settings, wizard.allValues || wizard.groupValues);
 		var changed = settings.filter(function (s) {
 			var v = wizard.values[s.key];
 			return v !== undefined && v !== (given[s.key] !== undefined ? given[s.key] : s['default']);
 		});
-		dl.appendChild(make('dt', wizard.group ? 'Settings that are not the default or the group\u2019s' : 'Settings that are not the default'));
+		dl.appendChild(make('dt', wizard.group ? 'Settings that are not the default, the global or the group\u2019s' : 'Settings that are not the default or the global ones'));
 		if (!changed.length) { dl.appendChild(make('dd', 'None: it uses the server’s defaults.')); }
 		changed.forEach(function (s) { dl.appendChild(make('dd', s.label + ' (' + s.key + '): ' + wizard.values[s.key])); });
 		box.appendChild(dl);
@@ -816,7 +835,7 @@
 			var pick = groupSelect(s.group ? s.group.id : '');
 			box.appendChild(pick.element);
 			var form = settingsForm(s.server.settings, s.values, {
-				inherited: s.inherited, groupName: s.group ? s.group.name : '' });
+				inherited: s.inherited, groupName: s.group ? s.group.name : '', inheritedFrom: s.inheritedFrom });
 			box.appendChild(form.element);
 			current = { id: id, name: name, nameBad: nameBad, form: form, pick: pick, state: s.state };
 		}).catch(function (e) { problem('That server could not be read: ' + e.message); });
@@ -960,6 +979,46 @@
 		}).catch(function (e) { problem('That group could not be read: ' + e.message); });
 	}
 
+	// ---------------------------------------------------------------- the settings every server has
+
+	var currentGlobal = null;
+
+	function globalPage() {
+		show('globalPage');
+		currentGlobal = null;
+		$('globalForm').textContent = '';
+		$('saveGlobal').disabled = true;
+		api('GET', 'global').then(function (r) {
+			if (r.status !== 200) { throw new Error('The server answered ' + r.status); }
+			$('globalNote').textContent = 'A setting given here is used by every installed server (' + plural(r.data.servers, 'server') +
+				' now), unless its group or the server itself has a value of its own. A setting that is one value for each server, such as a port, is not here.';
+			var form = settingsForm(r.data.settings, r.data.values, { shared: true, global: true });
+			$('globalForm').appendChild(form.element);
+			$('saveGlobal').disabled = false;
+			currentGlobal = { form: form };
+		}).catch(function (e) { problem('The global settings could not be read: ' + e.message); });
+	}
+
+	function saveGlobal() {
+		if (!currentGlobal) { return; }
+		flash('');
+		problem('');
+		var form = currentGlobal.form;
+		$('saveGlobal').disabled = true;
+		api('PUT', 'global', { settings: form.collect() }).then(function (r) {
+			$('saveGlobal').disabled = false;
+			if (r.status === 200) {
+				globalPage();
+				flash('Saved.');
+			} else if (r.status === 422) {
+				var rest = form.problems(r.data.problems);
+				if (rest.length) { problem(describeProblems(rest)); } else { problem('Some settings can\u2019t be used; they are marked.'); }
+			} else {
+				throw new Error((r.data && r.data.message) || ('The server answered ' + r.status));
+			}
+		}).catch(function (e) { problem('It could not be saved: ' + e.message); $('saveGlobal').disabled = false; });
+	}
+
 	function saveGroup() {
 		if (!currentGroup) { return; }
 		flash('');
@@ -1037,6 +1096,7 @@
 		}
 		var parts = location.hash.replace(/^#\/?/, '').split('/');
 		if (parts[0] === 'install') { flash(''); install(); }
+		else if (parts[0] === 'global') { flash(''); globalPage(); }
 		else if (parts[0] === 'group' && parts[1]) { flash(''); group(decodeURIComponent(parts[1])); }
 		else if (parts[0] === 'setup' && parts[1]) { if (!flashed) { flash(''); } setup(decodeURIComponent(parts[1])); }
 		else { flash(''); home(); }
@@ -1060,6 +1120,7 @@
 	$('shutdown').addEventListener('click', shutDown);
 	$('password').addEventListener('keydown', function (e) { if (e.key === 'Enter') { signIn(); } });
 	$('saveGroup').addEventListener('click', saveGroup);
+	$('saveGlobal').addEventListener('click', saveGlobal);
 	$('deleteSetup').addEventListener('click', deleteSetup);
 	$('deleteGroup').addEventListener('click', deleteGroup);
 	$('addGroup').addEventListener('click', addGroup);

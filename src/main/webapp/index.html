@@ -46,6 +46,9 @@
 		<h2>Installed servers</h2>
 		<div id="installed"></div>
 		<p class="actions"><a class="button" href="#/install">Install a server</a></p>
+		<h2>Global settings</h2>
+		<p class="note">Settings every server has, given once for all of them. A group’s value, or a server’s own, wins over a global one.</p>
+		<p class="actions"><a class="button" href="#/global">Global settings</a></p>
 		<h2>Groups</h2>
 		<p class="note">A group is a purpose you name, such as a mail suite. Its servers share the settings you give the group.</p>
 		<div id="groups"></div>
@@ -91,6 +94,17 @@
 		<p class="actions">
 			<button id="saveGroup" type="button">Save</button>
 			<button id="deleteGroup" type="button" class="danger">Delete this group</button>
+			<a class="cancel" href="#/">Back to the list</a>
+		</p>
+	</section>
+
+	<!-- the settings every server has -->
+	<section id="globalPage" class="card" hidden>
+		<h2>Global settings</h2>
+		<p id="globalNote" class="note"></p>
+		<div id="globalForm"></div>
+		<p class="actions">
+			<button id="saveGlobal" type="button">Save</button>
 			<a class="cancel" href="#/">Back to the list</a>
 		</p>
 	</section>

@@ -379,6 +379,78 @@ class WebAppTest {
 		assertEquals(0, manager.settings(a).keySet().stream().filter(k -> k.endsWith(".port")).count());
 	}
 
+	/** Decision (Dec 18 2026, T227, T228): settings every server has, given once, under a group's and a server's own */
+	@Test
+	void theGlobalFormOffersWhatEveryServerHasAndNotWhatIsOneValueForEachServer() throws Exception {
+		JsonNode form = JSON.readTree(get("/api/global").body());
+		java.util.Map<String, JsonNode> offered = new java.util.LinkedHashMap<>();
+		for (JsonNode s : form.get("settings")) {
+			offered.put(s.get("key").asText(), s);
+		}
+		assertTrue(offered.containsKey("maxConnections"), "a setting every server has: " + offered.keySet());
+		for (String own : new String[] { "port", "listeners", "serverId" }) {
+			assertFalse(offered.containsKey(own), own + " is one value for each server");
+		}
+		assertFalse(offered.containsKey("node.name"), "a setting of one type of server is not here");
+		assertTrue(offered.containsKey("dataStore"));
+		assertFalse(offered.get("dataStore").get("required").asBoolean(), "each server is given its own, so none is required here");
+		assertEquals("", offered.get("dataStore").get("default").asText());
+		assertEquals(0, form.get("values").size());
+	}
+
+	@Test
+	void aGlobalValueReachesEveryServerWhateverItsGroupAndTheGroupAndTheServerWinOverIt() throws Exception {
+		String group = idOf(send("POST", "/api/groups", "{\"name\":\"Suite\"}"));
+		String max = keyOf("SampleServer", ".maxConnections");
+		String alone = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"alone\",\"settings\":{\"" + ds() + "\":\"alone\"}}"));
+		String grouped = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"grouped\",\"group\":\"" + group + "\",\"settings\":{\"" + ds() + "\":\"grouped\"}}"));
+		String own = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"own\",\"settings\":{\"" + ds() + "\":\"own\",\"" + max + "\":\"9\"}}"));
+		String ircGrouped = idOf(send("POST", "/api/setups", "{\"kind\":\"IrcServer\",\"name\":\"irc\",\"settings\":{\"" + keyOf("IrcServer", ".dataStore") + "\":\"irc\"}}"));
+		// a value for a port is dropped without a notice, as a group does
+		Response saved = send("PUT", "/api/global", "{\"settings\":{\"maxConnections\":\"50\",\"port\":\"7000\"}}");
+		assertEquals(200, saved.statusCode(), saved.body());
+		JsonNode form = JSON.readTree(get("/api/global").body());
+		assertEquals("50", form.get("values").get("maxConnections").asText());
+		assertFalse(form.get("values").has("port"));
+		// a server in no group, a server of another type, and one in a group get it; the server's own value wins
+		assertEquals("50", manager.settings(alone).get(max));
+		assertEquals("50", manager.settings(grouped).get(max));
+		assertEquals("50", manager.settings(ircGrouped).get(keyOf("IrcServer", ".maxConnections")));
+		assertEquals("9", manager.settings(own).get(max));
+		assertEquals(0, manager.settings(alone).keySet().stream().filter(k -> k.endsWith(".port")).count());
+		JsonNode detail = JSON.readTree(get("/api/setups/" + alone).body());
+		assertEquals("50", detail.get("inherited").get(max).asText());
+		assertEquals("global", detail.get("inheritedFrom").get(max).asText());
+		// a group's value is over the global one, and the group's form shows the global value as what its servers have
+		JsonNode groupForm = JSON.readTree(get("/api/groups/" + group).body());
+		for (JsonNode d : groupForm.get("settings")) {
+			if (d.get("key").asText().equals("maxConnections")) {
+				assertEquals("50", d.get("default").asText());
+			}
+		}
+		assertEquals(200, send("PUT", "/api/groups/" + group, "{\"name\":\"Suite\",\"settings\":{\"maxConnections\":\"7\"}}").statusCode());
+		assertEquals("7", manager.settings(grouped).get(max));
+		assertEquals("group", JSON.readTree(get("/api/setups/" + grouped).body()).get("inheritedFrom").get(max).asText());
+		assertEquals("50", manager.settings(alone).get(max));
+		// the global value is read again from the admin's own record
+		SetupStore held = (SetupStore) server.getContext().getServletContext().getAttribute(SetupStore.ATTRIBUTE);
+		assertEquals("50", held.getGlobal().get("maxConnections"));
+		// emptying it makes the servers follow their groups and their defaults again
+		assertEquals(200, send("PUT", "/api/global", "{\"settings\":{}}").statusCode());
+		assertFalse(manager.settings(alone).containsKey(max));
+		assertEquals("7", manager.settings(grouped).get(max));
+	}
+
+	@Test
+	void everyInstalledServerChecksWhatTheGlobalSettingsGiveIt() throws Exception {
+		send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"first\",\"settings\":{\"" + ds() + "\":\"sample\"}}");
+		Response bad = send("PUT", "/api/global", "{\"settings\":{\"maxConnections\":\"abc\",\"nonsense\":\"1\"}}");
+		assertEquals(422, bad.statusCode());
+		assertEquals(2, JSON.readTree(bad.body()).get("problems").size(), bad.body());
+		assertTrue(bad.body().contains("for first"), "it says which server refused it: " + bad.body());
+		assertEquals(0, JSON.readTree(get("/api/global").body()).get("values").size(), "nothing was kept");
+	}
+
 	@Test
 	void theMembersServersCheckWhatAGroupShares() throws Exception {
 		String group = idOf(send("POST", "/api/groups", "{\"name\":\"Suite\"}"));

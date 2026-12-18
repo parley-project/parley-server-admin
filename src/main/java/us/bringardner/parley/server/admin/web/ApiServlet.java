@@ -63,6 +63,9 @@ import us.bringardner.parley.server.admin.SetupStore;
  * <li>{@code DELETE setups/<uuid>}: 204, 404, or 409 while its server is running</li>
  * <li>{@code DELETE groups/<uuid>}: 204, 404, or 409 with {@code {"message","members":[names]}} while servers are
  * still in the group</li>
+ * <li>{@code GET global}: {@code {"values":{bare key:value},"settings":[...],"servers"}}, the settings being the ones every
+ * server has that a group can share</li>
+ * <li>{@code PUT global}, body {@code {"settings"}}: every installed server checks what it would get and is sent it; 200, or 422</li>
  * <li>{@code PUT groups/<uuid>}, body {@code {"name","settings"}}: the shared settings are checked by each member's
  * server and sent to it; 200, or 422. Without {@code settings} it only renames.</li>
  * </ul>
@@ -228,6 +231,8 @@ public class ApiServlet extends HttpServlet {
 				groups.add(m);
 			}
 			send(res, 200, Map.of("groups", groups));
+		} else if (p.length == 1 && p[0].equals("global")) {
+			global(req, res);
 		} else if (p.length == 2 && p[0].equals("groups")) {
 			group(req, res, p[1]);
 		} else {
@@ -370,7 +375,9 @@ public class ApiServlet extends HttpServlet {
 	@Override
 	protected void doPut(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
 		String[] p = path(req);
-		if (p.length == 2 && p[0].equals("setups")) {
+		if (p.length == 1 && p[0].equals("global")) {
+			saveGlobal(req, res);
+		} else if (p.length == 2 && p[0].equals("setups")) {
 			Setup current = store().get(p[1]);
 			if (current == null) {
 				res.sendError(404);
@@ -436,7 +443,7 @@ public class ApiServlet extends HttpServlet {
 					}
 					ServerModel e = ServerModel.of(m, s.getKind());
 					if (e != null) {
-						List<Map<String, String>> refused = push(m, e, s, shared);
+						List<Map<String, String>> refused = push(m, e, s, withGlobal(shared, store().getGlobal()));
 						if (!refused.isEmpty()) {
 							send(res, 422, Map.of("problems", refused));
 							return;
@@ -610,10 +617,21 @@ public class ApiServlet extends HttpServlet {
 		m.put("server", e == null ? null : describe(e));
 		m.put("unavailable", unavailable);
 		Map<String, String> inherited = new LinkedHashMap<>();
-		if (e != null && g != null) {
-			e.layered(g.getValues(), Map.of()).forEach(inherited::put);
+		if (e != null) {
+			e.layered(groupValues(s.getGroup()), Map.of()).forEach(inherited::put);
 		}
 		m.put("inherited", inherited);
+		// where each of them comes from: the group, or the global settings when the group has no value for it
+		Map<String, String> from = new LinkedHashMap<>();
+		if (e != null) {
+			Map<String, String> bare = e.bareKeys();
+			Map<String, String> own = ownGroupValues(s);
+			for (String key : inherited.keySet()) {
+				String v = own.get(bare.get(key));
+				from.put(key, v != null && !v.trim().isEmpty() ? "group" : "global");
+			}
+		}
+		m.put("inheritedFrom", from);
 		send(res, 200, m);
 	}
 
@@ -668,6 +686,14 @@ public class ApiServlet extends HttpServlet {
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("id", g.getId());
 		out.put("name", g.getName());
+		// a setting the global settings give a value: that is what the group's servers have unless the group says otherwise
+		Map<String, String> global = store().getGlobal();
+		for (Map<String, Object> m : shared.values()) {
+			String v = global.get((String) m.get("key"));
+			if (v != null && !v.trim().isEmpty()) {
+				m.put("default", v.trim());
+			}
+		}
 		Map<String, String> held = new LinkedHashMap<>(g.getValues());
 		// a value the group holds for a setting no member can share is dropped, so the page never shows it
 		held.keySet().removeIf(k -> !shared.containsKey(k) && notShared.contains(k));
@@ -675,6 +701,101 @@ public class ApiServlet extends HttpServlet {
 		out.put("members", members);
 		out.put("settings", new ArrayList<>(shared.values()));
 		send(res, 200, out);
+	}
+
+	/** the settings a set-up gets from its group alone, by bare key */
+	private Map<String, String> ownGroupValues(Setup s) {
+		Group g = s.getGroup().isEmpty() ? null : store().getGroup(s.getGroup());
+		return g == null ? Map.of() : g.getValues();
+	}
+
+	/**
+	 * The global settings: the settings every server has (what a plain ParleyServer describes), less the ones that hold one value
+	 * for each server, and what is held for them. A setting that must have a value for a server has none to give here.
+	 */
+	private void global(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
+		ServerModel common = ServerModel.common(manager(req));
+		List<Map<String, Object>> settings = new ArrayList<>();
+		java.util.Set<String> offered = new java.util.HashSet<>();
+		for (Map<String, Object> d : common.settings()) {
+			if (Boolean.FALSE.equals(d.get("sharable"))) {
+				continue;
+			}
+			Map<String, Object> m = new LinkedHashMap<>(d);
+			m.put("key", d.get("name"));
+			if (Boolean.TRUE.equals(d.get("required"))) {
+				// each server must be given its own (the data store); the default shown for one is not a value to share
+				m.put("required", false);
+				m.put("default", "");
+			}
+			m.put("appliesTo", new ArrayList<>(List.of("every server")));
+			offered.add((String) d.get("name"));
+			settings.add(m);
+		}
+		Map<String, String> held = new LinkedHashMap<>(store().getGlobal());
+		held.keySet().removeIf(k -> !offered.contains(k));
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("values", held);
+		out.put("settings", settings);
+		out.put("servers", store().list().size());
+		send(res, 200, out);
+	}
+
+	/** Keep the global settings after every installed server has checked what it would get and been sent it */
+	private void saveGlobal(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
+		Map<String, Object> body = body(req);
+		Map<String, String> shared = new LinkedHashMap<>();
+		values(body).forEach((k, v) -> {
+			if (!v.trim().isEmpty()) {
+				shared.put(k, v.trim());
+			}
+		});
+		ServerManagerMBean m = manager(req);
+		ServerModel common = ServerModel.common(m);
+		// a value for a setting that is one value for each server is dropped, without a notice
+		shared.keySet().removeIf(common.notSharable()::contains);
+		List<Map<String, String>> problems = new ArrayList<>();
+		java.util.Set<String> offered = new java.util.HashSet<>(common.bareKeys().values());
+		for (String key : shared.keySet()) {
+			if (!offered.contains(key)) {
+				problems.add(Map.of("key", key, "message", "is not a setting every server has"));
+			}
+		}
+		List<String> reported = new ArrayList<>();
+		for (Setup s : store().list()) {
+			ServerModel e = ServerModel.of(m, s.getKind());
+			if (e == null) {
+				continue;
+			}
+			Map<String, String> bare = e.bareKeys();
+			Map<String, String> group = ownGroupValues(s);
+			for (ProblemInfo p : e.validate(e.layered(withGlobal(group, shared), s.getValues()))) {
+				// only a problem with a value that comes from the global settings: the group's and the server's own win over them
+				String key = bare.get(p.getKey());
+				if (key != null && shared.containsKey(key) && !group.containsKey(key) && !s.getValues().containsKey(p.getKey())
+						&& !reported.contains(key + "|" + p.getMessage())) {
+					reported.add(key + "|" + p.getMessage());
+					problems.add(Map.of("key", key, "message", p.getMessage() + " (for " + s.getName() + ")"));
+				}
+			}
+		}
+		if (!problems.isEmpty()) {
+			send(res, 422, Map.of("problems", problems));
+			return;
+		}
+		// each server gets what it now has, before the settings are kept
+		for (Setup s : store().list()) {
+			ServerModel e = ServerModel.of(m, s.getKind());
+			if (e != null) {
+				List<Map<String, String>> refused = push(m, e, s, withGlobal(ownGroupValues(s), shared));
+				if (!refused.isEmpty()) {
+					send(res, 422, Map.of("problems", refused));
+					return;
+				}
+			}
+		}
+		store().setGlobal(shared);
+		send(res, 200, Map.of("ok", true));
 	}
 
 	private void servers(HttpServletResponse res, ServerManagerMBean m) throws IOException {
@@ -769,7 +890,7 @@ public class ApiServlet extends HttpServlet {
 			}
 			Map<String, String> bare = e.bareKeys();
 			offered.addAll(bare.values());
-			Map<String, String> effective = e.layered(shared, s.getValues());
+			Map<String, String> effective = e.layered(withGlobal(shared, store().getGlobal()), s.getValues());
 			for (ProblemInfo p : e.validate(effective)) {
 				// only a problem with a value that comes from the group; a member's own value wins over it
 				String key = bare.get(p.getKey());
@@ -788,9 +909,24 @@ public class ApiServlet extends HttpServlet {
 		return ret;
 	}
 
+	/** what a server in that group (or in none) gets before its own values: the global settings, with the group's on top */
 	private Map<String, String> groupValues(String groupId) {
 		Group g = groupId.isEmpty() ? null : store().getGroup(groupId);
-		return g == null ? Map.of() : g.getValues();
+		return withGlobal(g == null ? Map.of() : g.getValues(), store().getGlobal());
+	}
+
+	/** the global settings with a group's on top: a group's value wins over the global one */
+	private static Map<String, String> withGlobal(Map<String, String> group, Map<String, String> global) {
+		if (global.isEmpty()) {
+			return group;
+		}
+		Map<String, String> ret = new LinkedHashMap<>(global);
+		group.forEach((k, v) -> {
+			if (v != null && !v.trim().isEmpty()) {
+				ret.put(k, v);
+			}
+		});
+		return ret;
 	}
 
 	/** the values that differ from what the server would have anyway: the group's value, else the server's default */

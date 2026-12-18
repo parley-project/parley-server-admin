@@ -41,6 +41,17 @@ public final class ServerModel {
 		return null;
 	}
 
+	/** The id the settings every server has are listed under */
+	public static final String COMMON = "ParleyServer";
+
+	/**
+	 * @param manager the process
+	 * @return the settings every type of server has: what a plain ParleyServer describes, which each type adds to
+	 */
+	public static ServerModel common(ServerManagerMBean manager) {
+		return new ServerModel(manager, new ServerTypeInfo(COMMON, "Every server", ""), manager.describeCommon());
+	}
+
 	public String getId() {
 		return type.getId();
 	}
