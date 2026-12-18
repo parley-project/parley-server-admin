@@ -302,7 +302,7 @@ public class ApiServlet extends HttpServlet {
 			String name = text(body.get("name"));
 			String groupId = text(body.get("group"));
 			Map<String, String> values = values(body);
-			List<Map<String, String>> problems = setupProblems(e, name, groupId, values);
+			List<Map<String, String>> problems = setupProblems(e, name, "", groupId, values);
 			if (!problems.isEmpty()) {
 				send(res, 422, Map.of("problems", problems));
 				return;
@@ -327,6 +327,11 @@ public class ApiServlet extends HttpServlet {
 			String name = text(body.get("name"));
 			if (name.trim().isEmpty()) {
 				send(res, 422, Map.of("problems", List.of(Map.of("key", "name", "message", "needs a name"))));
+				return;
+			}
+			List<Map<String, String>> taken = nameTaken(name, "", true);
+			if (!taken.isEmpty()) {
+				send(res, 422, Map.of("problems", taken));
 				return;
 			}
 			Group g = store().createGroup(name.trim(), Map.of());
@@ -399,7 +404,7 @@ public class ApiServlet extends HttpServlet {
 			String name = text(body.get("name"));
 			String groupId = text(body.get("group"));
 			Map<String, String> values = values(body);
-			List<Map<String, String>> problems = setupProblems(e, name, groupId, values);
+			List<Map<String, String>> problems = setupProblems(e, name, current.getId(), groupId, values);
 			if (!problems.isEmpty()) {
 				send(res, 422, Map.of("problems", problems));
 				return;
@@ -458,9 +463,13 @@ public class ApiServlet extends HttpServlet {
 						}
 					}
 				}
-			} else if (name.trim().isEmpty()) {
-				send(res, 422, Map.of("problems", List.of(Map.of("key", "name", "message", "needs a name"))));
-				return;
+			} else {
+				List<Map<String, String>> problems = name.trim().isEmpty()
+						? List.of(Map.of("key", "name", "message", "needs a name")) : nameTaken(name, current.getId(), true);
+				if (!problems.isEmpty()) {
+					send(res, 422, Map.of("problems", problems));
+					return;
+				}
 			}
 			store().updateGroup(current.getId(), name.trim(), shared);
 			send(res, 200, Map.of("id", current.getId()));
@@ -937,11 +946,39 @@ public class ApiServlet extends HttpServlet {
 		return ret;
 	}
 
-	private List<Map<String, String>> setupProblems(ServerModel e, String name, String groupId, Map<String, String> values) {
+	private List<Map<String, String>> setupProblems(ServerModel e, String name, String exceptId, String groupId, Map<String, String> values) {
 		if (!groupId.isEmpty() && store().getGroup(groupId) == null) {
 			return List.of(Map.of("key", "group", "message", "is not a group"));
 		}
-		return problems(e, name, values, groupValues(groupId));
+		List<Map<String, String>> ret = new ArrayList<>(problems(e, name, values, groupValues(groupId)));
+		if (!name.trim().isEmpty()) {
+			ret.addAll(nameTaken(name, exceptId, false));
+		}
+		return ret;
+	}
+
+	/**
+	 * Decision (Dec 18 2026, T262): the name of a group, and of an installed server, is not one that another has. Upper and lower case and
+	 * spaces at the ends do not make a name different.
+	 *
+	 * @param exceptId the id of the group or server that is being renamed, so that it does not meet its own name; empty for a new one
+	 * @return the problem, none when the name is free
+	 */
+	private List<Map<String, String>> nameTaken(String name, String exceptId, boolean group) {
+		String wanted = name.trim();
+		boolean taken = false;
+		if (group) {
+			for (Group g : store().listGroups()) {
+				taken |= !g.getId().equals(exceptId) && g.getName().trim().equalsIgnoreCase(wanted);
+			}
+		} else {
+			for (Setup s : store().list()) {
+				taken |= !s.getId().equals(exceptId) && s.getName().trim().equalsIgnoreCase(wanted);
+			}
+		}
+		return taken
+				? List.of(Map.of("key", "name", "message", "is used already by another " + (group ? "group" : "server")))
+				: List.of();
 	}
 
 	/**
@@ -974,6 +1011,8 @@ public class ApiServlet extends HttpServlet {
 		List<Map<String, String>> ret = new ArrayList<>();
 		if (name.trim().isEmpty()) {
 			ret.add(Map.of("key", "name", "message", "needs a name"));
+		} else {
+			ret.addAll(nameTaken(name, group.getId(), true));
 		}
 		java.util.Set<String> offered = new java.util.HashSet<>();
 		List<String> reported = new ArrayList<>();

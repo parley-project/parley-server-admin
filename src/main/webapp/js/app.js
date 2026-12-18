@@ -919,6 +919,16 @@
 					location.hash = '#/setup/' + encodeURIComponent(r.data.id);
 					flash(wizard.name + ' is installed. It is not started yet.');
 				} else if (r.status === 422) {
+					var badName = (r.data.problems || []).filter(function (p) { return p.key === 'name'; })[0];
+					if (badName) {
+						// the name is chosen on the second step, so that is where it is put right
+						wizard.step = 2;
+						wizardShow();
+						$('nameProblem').textContent = 'The name ' + badName.message + '.';
+						$('nameProblem').hidden = false;
+						$('next').disabled = false;
+						return;
+					}
 					wizard.step = 3;
 					wizardShow();
 					var rest = wizard.form.problems(r.data.problems);
@@ -1213,6 +1223,7 @@
 		var name = $('newGroup').value.trim();
 		if (!name) { problem('A group needs a name.'); return; }
 		api('POST', 'groups', { name: name }).then(function (r) {
+			if (r.status === 422 && r.data && r.data.problems) { problem('The group could not be made: ' + describeProblems(r.data.problems)); return; }
 			if (r.status !== 201) { throw new Error('The server answered ' + r.status); }
 			$('newGroup').value = '';
 			location.hash = '#/group/' + encodeURIComponent(r.data.id);

@@ -149,6 +149,34 @@ class WebAppTest {
 		}
 	}
 
+	/** Decision (Dec 18 2026, T262): no two groups, and no two installed servers, have the same name */
+	@Test
+	void aGroupOrAServerCannotTakeANameAnotherHas() throws Exception {
+		String mail = idOf(send("POST", "/api/groups", "{\"name\":\"Mail\"}"));
+		String other = idOf(send("POST", "/api/groups", "{\"name\":\"Other\"}"));
+
+		Response dup = send("POST", "/api/groups", "{\"name\":\"  mail \"}");
+		assertEquals(422, dup.statusCode(), "case and spaces at the ends do not make a name different: " + dup.body());
+		assertEquals("name", JSON.readTree(dup.body()).get("problems").get(0).get("key").asText());
+		assertEquals(2, JSON.readTree(get("/api/groups").body()).get("groups").size(), "no group was made");
+
+		assertEquals(422, send("PUT", "/api/groups/" + other, "{\"name\":\"MAIL\"}").statusCode(), "a rename to a taken name");
+		assertEquals(200, send("PUT", "/api/groups/" + mail, "{\"name\":\"Mail\"}").statusCode(), "a group keeps its own name");
+		assertEquals(200, send("PUT", "/api/groups/" + mail, "{\"name\":\"Mail suite\"}").statusCode());
+		assertEquals(201, send("POST", "/api/groups", "{\"name\":\"Mail\"}").statusCode(), "the old name is free again");
+
+		String settings = "\"settings\":{\"" + ds() + "\":\"sample\"}";
+		String first = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"irc\"," + settings + "}"));
+		Response same = send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"IRC\"," + settings + "}");
+		assertEquals(422, same.statusCode(), same.body());
+		assertEquals("name", JSON.readTree(same.body()).get("problems").get(0).get("key").asText());
+		assertEquals(1, JSON.readTree(get("/api/setups").body()).get("setups").size(), "no server was installed");
+
+		String second = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"ftp\"," + settings + "}"));
+		assertEquals(422, send("PUT", "/api/setups/" + second, "{\"name\":\"Irc\"," + settings + "}").statusCode(), "a rename to a taken name");
+		assertEquals(200, send("PUT", "/api/setups/" + first, "{\"name\":\"irc\"," + settings + "}").statusCode(), "a server keeps its own name");
+	}
+
 	private static final ObjectMapper JSON = new ObjectMapper();
 
 	/** the full name of a setting of SampleServer, found by what the server says, not by knowing it */
