@@ -433,7 +433,8 @@
 				input.type = 'text';
 				input.autocomplete = 'off';
 				input.value = shown;
-				if (opts.shared && s['default'] !== '') { input.placeholder = s['default']; }
+				// an empty field of a group's form, or the global one, holds nothing: it says so, as a list does
+				if (opts.shared) { input.placeholder = s['default'] !== '' ? '(not shared; default ' + s['default'] + ')' : '(not shared)'; }
 				if (s.type === 'whole_number') { input.setAttribute('inputmode', 'numeric'); }
 			}
 			input.id = id;
