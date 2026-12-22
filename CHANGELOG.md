@@ -2,6 +2,11 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Changed (2026-12-22: where a setting's value comes from; settings boxes)
+
+- On a server's settings, each field says beside its name whether it is **Set on this server** or comes **From group** *name* (or **From global settings**). A field the server overrides shows what the group says and has a **Use group value** button.
+- The boxes of settings are closed until their heading is pressed. One with a missing or wrong value opens by itself.
+
 ### Changed (2026-12-18: the application reads the manager's settings file)
 
 - **The application reads `parley-manager.properties`, the file the process that runs the servers reads**, in Parley's settings folder, and its context file has at most one parameter, `PARLEY_CONF`, the same name and meaning as the environment variable the process reads (the Parley file, whose folder holds the settings files; without it, the folder the process uses). The context parameters `parley.admin.dataStore`, `parley.iam.registry...`, `parley.admin.managerPort` and `parley.admin.systemManager` are no longer read: the file's names are `parley.manager.dataStore`, `parley.iam.registry...`, `parley.manager.jmxPort` and `parley.admin.systemManager`. The parameter may be a path or a `filesource:` address. A `-D` system property of the same name wins over the file, as it does for the process. The message that says a value is missing names the file to set it in.

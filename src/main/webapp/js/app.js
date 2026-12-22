@@ -223,6 +223,12 @@
 		edit.hidden = true;
 		var add = make('button', 'Add');
 		add.type = 'button';
+		// the form put another value in the field: the table shows that one
+		input.addEventListener('replaced', function () {
+			older = !!input.value && input.value.indexOf('=') < 0;
+			list = older ? [] : parseRecords(input.value);
+			render();
+		});
 		wrap.appendChild(table);
 		wrap.appendChild(edit);
 		var actions = make('p', null, 'actions');
@@ -236,6 +242,7 @@
 			input.value = formatRecords(list, fields);
 			older = false;
 			render();
+			input.dispatchEvent(new Event('change'));
 		}
 
 		function render() {
@@ -407,9 +414,12 @@
 			var label = make('label', s.label);
 			label.setAttribute('for', id);
 			if (s.required) { label.appendChild(make('span', '*', 'req')); }
-			wrap.appendChild(label);
+			var head = make('div', null, 'settingHead');
+			head.appendChild(label);
+			wrap.appendChild(head);
 			var own = values[s.key];
 			var inh = inherited[s.key];
+			var global = !!opts.inheritedFrom && opts.inheritedFrom[s.key] === 'global';
 			var shown = own !== undefined ? own : (inh !== undefined ? inh : (opts.shared ? '' : s['default']));
 			var input;
 			if (s.type === 'records' && !opts.shared && s.fields && s.fields.length) {
@@ -465,18 +475,49 @@
 					? 'Applies to every server, in a group or not. A group\u2019s value, or a server\u2019s own, wins.'
 					: 'Applies to: ' + s.appliesTo.join(', ') + '. A server\u2019s own value wins.');
 			}
-			if (inh !== undefined) {
-				var source = opts.inheritedFrom && opts.inheritedFrom[s.key] === 'global' ? 'the global settings' : 'the group ' + opts.groupName;
-				help.push(own !== undefined && own !== inh
-					? 'Set here; ' + source + ' says ' + inh + '.'
-					: 'From ' + source + '.');
-			}
 			if (help.length) { wrap.appendChild(make('p', help.join(' '), 'help')); }
+			if (!opts.shared) { showOrigin(s, input, head, wrap, own, inh, global); }
 			var bad = make('p', '', 'field-problem');
 			bad.hidden = true;
 			wrap.appendChild(bad);
 			fields[s.key] = { input: input, bad: bad, setting: s };
 			return wrap;
+		}
+
+		// On a server's form: says whether a value is the server's own or comes from its group (or the global settings),
+		// and lets an own value be given up for that one. A server keeps no copy of a value equal to the one it is given.
+		function showOrigin(s, input, head, wrap, own, inh, global) {
+			var tag = make('span', '', 'origin');
+			head.appendChild(tag);
+			var given = inh;
+			if (given !== undefined && s.type === 'true_false') { given = String(given).toLowerCase() === 'true' ? 'true' : 'false'; }
+			var other = null;
+			var use = null;
+			if (given !== undefined) {
+				other = make('p', (global ? 'The global settings say ' : 'The group ' + opts.groupName + ' says ') + given + '.', 'help');
+				use = make('button', global ? 'Use global value' : 'Use group value', 'useGiven');
+				use.type = 'button';
+				use.addEventListener('click', function () {
+					input.value = given;
+					input.dispatchEvent(new Event('replaced'));
+					update();
+				});
+				other.appendChild(document.createTextNode(' '));
+				other.appendChild(use);
+				wrap.appendChild(other);
+			}
+			function update() {
+				var v = input.value.trim();
+				var mine = given !== undefined ? v !== '' && v !== given : v !== '' && (v !== s['default'] || own !== undefined);
+				var fromGiven = !mine && given !== undefined;
+				tag.textContent = mine ? 'Set on this server' : (fromGiven ? (global ? 'From global settings' : 'From group ' + opts.groupName) : '');
+				tag.className = 'origin' + (mine ? ' own' : '');
+				tag.hidden = !tag.textContent;
+				if (other) { other.hidden = !mine; }
+			}
+			input.addEventListener('input', update);
+			input.addEventListener('change', update);
+			update();
 		}
 
 		var basic = settings.filter(function (s) { return !s.advanced; });
@@ -546,9 +587,10 @@
 			});
 			order.sort(function (a, b) { return (a === '') - (b === ''); });
 			order.forEach(function (name) {
-				// a section is a box with its heading; settings that name no section are not boxed
-				var into = name !== '' ? make('div', null, 'settingBox') : parent;
-				if (name !== '') { into.appendChild(make('h4', name, 'settingSection')); }
+				// a section is a box under its heading, closed until the heading is pressed; settings that name no section are
+				// not boxed
+				var into = name !== '' ? make('details', null, 'settingBox') : parent;
+				if (name !== '') { into.appendChild(make('summary', name, 'settingSection')); }
 				var members = list.filter(function (s) { return (s.section || '') === name; });
 				members.forEach(function (s) { into.appendChild(field(s)); });
 				if (name === 'TLS' && members.some(function (s) { return endsWith(s.key, 'keyStoreName'); })) {
@@ -614,6 +656,8 @@
 					f.bad.hidden = false;
 					f.input.classList.add('bad');
 					if (f.input.closest('div[hidden]')) { f.input.closest('div[hidden]').hidden = false; }
+					// a closed box with something wrong in it is opened
+					if (f.input.closest('details')) { f.input.closest('details').open = true; }
 					if (!first) { first = f.input; }
 				});
 				if (first) { first.focus(); }

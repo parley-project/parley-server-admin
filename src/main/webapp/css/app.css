@@ -312,6 +312,13 @@ table.list { width: 100%; border-collapse: collapse; background: var(--field); c
 .settingsForm { max-width: 900px; margin-top: 12px; }
 .settingBox { margin: 0 0 16px; padding: 4px 14px 2px; border: 1px solid var(--accent); border-radius: var(--radius); background: color-mix(in srgb, var(--field) 35%, transparent); }
 .settingSection { margin: 0 -14px 12px; padding: 7px 14px; border-bottom: 1px solid var(--accent); border-radius: var(--radius) var(--radius) 0 0; background: color-mix(in srgb, var(--selection) 22%, transparent); font-size: 15px; font-weight: 600; text-transform: none; }
+.settingSection { cursor: pointer; }
+.settingBox:not([open]) { padding-bottom: 0; }
+.settingBox:not([open]) > .settingSection { margin-bottom: 0; border-bottom: 0; border-radius: var(--radius); }
+.settingHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.origin { font-size: 11.5px; padding: 0 7px; border: 1px solid var(--muted); border-radius: 9px; color: var(--muted); }
+.origin.own { border-color: var(--accent); color: inherit; font-weight: 600; }
+.useGiven { margin-left: 6px; }
 .card .setting.short input[type=text], .card .setting.short input[type=number], .card .setting.short select { width: 14em; max-width: 100%; }
 .card .setting.medium input[type=text], .card .setting.medium input[type=password], .card .setting.medium select { width: 100%; max-width: 40em; }
 .card .setting.wide input[type=text], .card .setting.wide textarea { width: 100%; }
