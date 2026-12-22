@@ -785,6 +785,7 @@
 	var FITS = {
 		start: function (s) { return isOn(s) && !isRunning(s); },
 		stop: isRunning,
+		restart: isRunning,
 		off: isOn,
 		on: function (s) { return !isOn(s); }
 	};
@@ -883,6 +884,7 @@
 		}
 		button('Start', 'start');
 		button('Stop', 'stop');
+		button('Restart', 'restart');
 		if (members.some(FITS.on)) { button('Turn on', 'on'); }
 		if (!members.length || members.some(FITS.off)) { button('Turn off', 'off'); }
 		box.appendChild(actions);
@@ -900,7 +902,8 @@
 	function actOn(title, members, what) {
 		var chosen = members.filter(FITS[what]);
 		var clients = chosen.reduce(function (n, s) { return n + (isRunning(s) ? s.connections : 0); }, 0);
-		if ((what === 'stop' || what === 'off') && clients > 0 && !window.confirm((what === 'off' ? 'Turn off ' : 'Stop ') + title + '? '
+		var asks = { stop: 'Stop ', restart: 'Restart ', off: 'Turn off ' }; // the actions that disconnect clients
+		if (asks[what] && clients > 0 && !window.confirm(asks[what] + title + '? '
 				+ plural(clients, 'client') + (clients === 1 ? ' is' : ' are') + ' connected and will be disconnected.')) { return; }
 		flash('');
 		problem('');
