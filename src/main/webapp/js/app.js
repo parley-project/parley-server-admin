@@ -420,12 +420,12 @@
 				wrap.appendChild(recordsWidget(s, input, shown));
 			} else if (s.type === 'true_false') {
 				input = make('select');
-				if (opts.shared) { input.appendChild(new Option('(not shared)', '')); }
+				if (opts.shared) { input.appendChild(new Option('(not set)', '')); }
 				['true', 'false'].forEach(function (w) { input.appendChild(new Option(w, w)); });
 				input.value = opts.shared && shown === '' ? '' : (String(shown).toLowerCase() === 'true' ? 'true' : 'false');
 			} else if (s.type === 'choice' && s.allowed) {
 				input = make('select');
-				if (opts.shared || (!s.required && !s['default'])) { input.appendChild(new Option(opts.shared ? '(not shared)' : '', '')); }
+				if (opts.shared || (!s.required && !s['default'])) { input.appendChild(new Option(opts.shared ? '(not set)' : '', '')); }
 				s.allowed.forEach(function (w) { input.appendChild(new Option(w, w)); });
 				input.value = shown;
 			} else {
@@ -434,7 +434,7 @@
 				input.autocomplete = 'off';
 				input.value = shown;
 				// an empty field of a group's form, or the global one, holds nothing: it says so, as a list does
-				if (opts.shared) { input.placeholder = s['default'] !== '' ? '(not shared; default ' + s['default'] + ')' : '(not shared)'; }
+				if (opts.shared) { input.placeholder = s['default'] !== '' ? '(not set; default ' + s['default'] + ')' : '(not set)'; }
 				if (s.type === 'whole_number') { input.setAttribute('inputmode', 'numeric'); }
 			}
 			input.id = id;
