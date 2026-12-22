@@ -640,7 +640,7 @@ class WebAppTest {
 		for (JsonNode f : listeners.get("fields")) {
 			keys.add(f.get("key").asText());
 		}
-		assertEquals(java.util.List.of("name", "port", "address", "secure", "maxConnections", "required", "retryInterval"), keys);
+		assertEquals(java.util.List.of("name", "port", "address", "secure", "maxConnections", "required", "retryInterval", "requireTls"), keys);
 		String key = listeners.get("key").asText();
 
 		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"ports\",\"group\":\"\",\"settings\":{\"" + ds() + "\":\"sample\"}}"));
