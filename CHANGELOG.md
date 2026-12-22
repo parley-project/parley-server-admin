@@ -2,6 +2,12 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Added (2026-12-22: a dashboard)
+
+- A **Dashboard** page, the first link at the side and the page the application opens on. It has a box for each group and one for each server in no group, with each server's state, ports and connections.
+- **Start**, **Stop**, **Turn off** and **Turn on** on a box act on every server in it that the action fits. Turn off stops a running server first; Turn on starts it. **Start all** and **Stop all** act on every server.
+- `GET api/setups` also gives each server's `connections` and `error` while the process can be reached.
+
 ### Changed (2026-12-22: where a setting's value comes from; settings boxes)
 
 - On a server's settings, each field says beside its name whether it is **Set on this server** or comes **From group** *name* (or **From global settings**). A field the server overrides shows what the group says and has a **Use group value** button.

@@ -13,6 +13,7 @@
 <nav class="side">
 	<div class="brand"><img src="brand/parley-icon-48.png" alt=""><div><b>Parley Server</b><span>Admin</span></div></div>
 	<div class="nav">
+		<a href="#/dashboard">Dashboard</a>
 		<a href="#/">Installed servers</a>
 		<a href="#/install">Install a server</a>
 	</div>
@@ -40,6 +41,17 @@
 				<button id="startManager" type="button" hidden>Start the process that runs the servers</button>
 			</p>
 		</div>
+	</section>
+
+	<!-- each group, and each server in no group, with what can be done to all of its servers at once -->
+	<section id="dashboard" class="card" hidden>
+		<h2>Dashboard</h2>
+		<div class="dashboardTools">
+			<span id="runningCount" class="note"></span>
+			<button id="startAll" type="button">Start all</button>
+			<button id="stopAll" type="button">Stop all</button>
+		</div>
+		<div id="boxes" class="boxes"></div>
 	</section>
 
 	<!-- what is installed -->

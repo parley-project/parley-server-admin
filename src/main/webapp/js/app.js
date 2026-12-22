@@ -54,11 +54,12 @@
 		$('flash').hidden = !text;
 	}
 	function show(name) {
-		['home', 'wizard', 'setup', 'groupPage', 'globalPage'].forEach(function (s) { $(s).hidden = s !== name; });
+		['dashboard', 'home', 'wizard', 'setup', 'groupPage', 'globalPage'].forEach(function (s) { $(s).hidden = s !== name; });
 		// the side's link for the page on view
 		var links = document.querySelectorAll('.nav a');
 		for (var i = 0; i < links.length; i++) {
-			links[i].classList.toggle('active', (name === 'wizard') === (links[i].getAttribute('href') === '#/install'));
+			var page = name === 'dashboard' ? '#/dashboard' : name === 'wizard' ? '#/install' : '#/';
+			links[i].classList.toggle('active', links[i].getAttribute('href') === page);
 		}
 	}
 	function labelOf(kind) {
@@ -768,6 +769,169 @@
 		return list.map(function (p) { return p.key + ' ' + p.message; }).join('; ');
 	}
 
+	// ---------------------------------------------------------------- the dashboard
+
+	// A box is a group with its servers, or one server that is in no group. Its buttons act on every server in it that the
+	// action fits.
+	var dashboardTimer = null;
+	var dashboardBusy = false;
+	var dashboardShown = '';   // what is drawn, so that nothing is redrawn while nothing changes
+	var dashboardMembers = []; // every installed server, as last read
+
+	function isRunning(s) { return s.state === 'RUNNING'; }
+	function isOn(s) { return s.on !== false; } // one the process does not have yet is on
+
+	// which of a box's servers an action is for
+	var FITS = {
+		start: function (s) { return isOn(s) && !isRunning(s); },
+		stop: isRunning,
+		off: isOn,
+		on: function (s) { return !isOn(s); }
+	};
+
+	function dashboard() {
+		show('dashboard');
+		dashboardShown = '';
+		$('boxes').textContent = '';
+		$('runningCount').textContent = '';
+		$('startAll').disabled = true;
+		$('stopAll').disabled = true;
+		loadDashboard();
+		dashboardTimer = window.setInterval(function () { if (!dashboardBusy) { loadDashboard(); } }, 5000);
+	}
+
+	function leaveDashboard() {
+		if (dashboardTimer !== null) { window.clearInterval(dashboardTimer); }
+		dashboardTimer = null;
+	}
+
+	function loadDashboard() {
+		return loadGroups().then(function () { return api('GET', 'setups'); }).then(function (r) {
+			if ($('dashboard').hidden) { return; }
+			if (r.status !== 200) { throw new Error(plain(r.status)); }
+			var now = JSON.stringify([groups.map(function (g) { return [g.id, g.name]; }), r.data.setups]);
+			if (now === dashboardShown) { return; }
+			dashboardShown = now;
+			dashboardMembers = r.data.setups;
+			drawDashboard();
+		}).catch(function (e) { problem('The dashboard could not be read: ' + e.message); });
+	}
+
+	function drawDashboard() {
+		var box = $('boxes');
+		box.textContent = '';
+		var all = dashboardMembers;
+		$('runningCount').textContent = all.filter(isRunning).length + ' of ' + plural(all.length, 'server') + ' running';
+		$('startAll').disabled = dashboardBusy || !all.some(FITS.start);
+		$('stopAll').disabled = dashboardBusy || !all.some(FITS.stop);
+		groups.forEach(function (g) {
+			var members = all.filter(function (s) { return s.group === g.id; });
+			box.appendChild(dashboardBox(g.name, 'Group', '#/group/' + encodeURIComponent(g.id), members));
+		});
+		all.filter(function (s) { return !s.group; }).forEach(function (s) {
+			box.appendChild(dashboardBox(s.name, labelOf(s.kind), '#/setup/' + encodeURIComponent(s.id), [s]));
+		});
+		if (!box.firstChild) { box.appendChild(make('p', 'Nothing is installed yet.', 'note')); }
+	}
+
+	function stateBadge(s) {
+		var words = { RUNNING: 'Running', STOPPED: 'Stopped', OFF: 'Off', FAILED: 'Failed' };
+		var style = { RUNNING: ' ok', FAILED: ' bad' };
+		var text = !isOn(s) && !isRunning(s) ? 'Off' : (words[s.state] || s.state || 'Not sent yet');
+		return make('span', text, 'badge' + (style[s.state] || ''));
+	}
+
+	function dashboardBox(title, about, href, members) {
+		var isGroup = about === 'Group';
+		var failed = members.some(function (s) { return s.state === 'FAILED'; });
+		var running = members.length > 0 && members.every(isRunning);
+		var box = make('div', null, 'box' + (failed ? ' failed' : running ? ' running' : ''));
+		var head = make('h3');
+		var link = make('a', title);
+		link.href = href;
+		head.appendChild(link);
+		box.appendChild(head);
+		box.appendChild(make('p', isGroup ? 'Group, ' + plural(members.length, 'server') : about, 'about'));
+		if (!members.length) { box.appendChild(make('p', 'No server is in this group.', 'note')); }
+		var list = make('ul');
+		members.forEach(function (s) {
+			var item = make('li');
+			var line = make('div', null, 'member');
+			if (isGroup) {
+				var a = make('a', s.name, 'memberName');
+				a.href = '#/setup/' + encodeURIComponent(s.id);
+				line.appendChild(a);
+			}
+			line.appendChild(stateBadge(s));
+			if (s.restartNeeded) { line.appendChild(make('span', 'Restart needed', 'badge warn')); }
+			item.appendChild(line);
+			var facts = [];
+			if (s.ports && s.ports.length) { facts.push('Ports ' + portsText(s.ports)); }
+			if (isRunning(s)) { facts.push(plural(s.connections, 'connection')); }
+			if (facts.length) { item.appendChild(make('div', facts.join(' \u00b7 '), 'facts')); }
+			if (s.error) { item.appendChild(make('div', s.error, 'err')); }
+			list.appendChild(item);
+		});
+		box.appendChild(list);
+		var actions = make('p', null, 'actions');
+		function button(text, what) {
+			var b = make('button', text);
+			b.type = 'button';
+			b.disabled = dashboardBusy || !members.some(FITS[what]);
+			b.addEventListener('click', function () { actOn(title, members, what); });
+			actions.appendChild(b);
+		}
+		button('Start', 'start');
+		button('Stop', 'stop');
+		if (members.some(FITS.on)) { button('Turn on', 'on'); }
+		if (!members.length || members.some(FITS.off)) { button('Turn off', 'off'); }
+		box.appendChild(actions);
+		return box;
+	}
+
+	// what is sent for one server: turning off stops it first, turning on starts it
+	function stepsFor(s, what) {
+		if (what === 'off') { return isRunning(s) ? ['stop', 'off'] : ['off']; }
+		if (what === 'on') { return ['on', 'start']; }
+		return [what];
+	}
+
+	// one server after another; one that can't be done is reported and the others go on
+	function actOn(title, members, what) {
+		var chosen = members.filter(FITS[what]);
+		var clients = chosen.reduce(function (n, s) { return n + (isRunning(s) ? s.connections : 0); }, 0);
+		if ((what === 'stop' || what === 'off') && clients > 0 && !window.confirm((what === 'off' ? 'Turn off ' : 'Stop ') + title + '? '
+				+ plural(clients, 'client') + (clients === 1 ? ' is' : ' are') + ' connected and will be disconnected.')) { return; }
+		flash('');
+		problem('');
+		var errors = [];
+		dashboardBusy = true;
+		drawDashboard();
+		var work = Promise.resolve();
+		chosen.forEach(function (s) {
+			var steps = stepsFor(s, what);
+			work = work.then(function () {
+				return steps.reduce(function (before, step) {
+					return before.then(function (ok) {
+						if (!ok) { return false; }
+						return api('POST', 'setups/' + encodeURIComponent(s.id) + '/' + step).then(function (r) {
+							if (r.status === 200) { return true; }
+							var d = r.data || {};
+							errors.push(s.name + ': ' + (d.message || (d.problems ? describeProblems(d.problems) : plain(r.status))));
+							return false;
+						});
+					});
+				}, Promise.resolve(true));
+			});
+		});
+		work.catch(function (e) { errors.push(e.message); }).then(function () {
+			dashboardBusy = false;
+			dashboardShown = '';
+			if ($('dashboard').hidden) { return null; }
+			return loadDashboard().then(function () { if (errors.length) { problem(errors.join('; ')); } });
+		});
+	}
+
 	// ---------------------------------------------------------------- what is installed
 
 	// "1 server", "3 servers"
@@ -1301,6 +1465,7 @@
 		afterGoingHome = '';
 		var flashed = !$('flash').hidden;
 		problem('');
+		leaveDashboard();
 		if (!signedIn) {
 			// nothing to see until someone is signed in
 			flash('');
@@ -1308,7 +1473,9 @@
 			return;
 		}
 		var parts = location.hash.replace(/^#\/?/, '').split('/');
-		if (parts[0] === 'install') { flash(''); install(); }
+		// opened with nothing after the address: the dashboard. #/ is the list of installed servers
+		if (location.hash === '' || parts[0] === 'dashboard') { flash(''); dashboard(); }
+		else if (parts[0] === 'install') { flash(''); install(); }
 		else if (parts[0] === 'global') { flash(''); globalPage(); }
 		else if (parts[0] === 'group' && parts[1]) { flash(''); group(decodeURIComponent(parts[1])); }
 		else if (parts[0] === 'setup' && parts[1]) { if (!flashed) { flash(''); } setup(decodeURIComponent(parts[1])); }
@@ -1321,6 +1488,8 @@
 		$('description').textContent = chosen ? chosen.description : '';
 		$('next').disabled = !chosen;
 	});
+	$('startAll').addEventListener('click', function () { actOn('all servers', dashboardMembers, 'start'); });
+	$('stopAll').addEventListener('click', function () { actOn('all servers', dashboardMembers, 'stop'); });
 	$('next').addEventListener('click', next);
 	$('back').addEventListener('click', back);
 	$('save').addEventListener('click', save);

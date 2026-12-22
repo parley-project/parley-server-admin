@@ -767,6 +767,10 @@ class WebAppTest {
 		assertEquals("RUNNING", running.get("state").asText());
 		assertTrue(running.get("restartNeeded").asBoolean());
 		assertTrue(JSON.readTree(get("/api/setups").body()).get("setups").get(0).get("restartNeeded").asBoolean());
+		// the list, which the dashboard is drawn from, also counts the connections and says what went wrong
+		JsonNode listed = JSON.readTree(get("/api/setups").body()).get("setups").get(0);
+		assertEquals(0, listed.get("connections").asInt());
+		assertEquals("", listed.get("error").asText());
 
 		// it can't be deleted while it runs
 		Response refused = send("DELETE", "/api/setups/" + id, "");

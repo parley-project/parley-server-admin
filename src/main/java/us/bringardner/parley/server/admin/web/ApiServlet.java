@@ -47,7 +47,7 @@ import us.bringardner.parley.server.admin.SetupStore;
  * <li>{@code GET servers/<id>}: the server and its settings, {@code {"id","label","description","settings":[...]}}</li>
  * <li>{@code POST servers/<id>/check}, body {@code {"group","settings":{name:value}}}: {@code {"problems":[{"key","message"}]}}</li>
  * <li>{@code GET setups}: what is installed, {@code {"setups":[{"id","kind","name","group","groupName","state","on",
- * "restartNeeded","ports":[{"port","secure"}]}]}}, the three before ports only while the process can be reached; the ports are
+ * "restartNeeded","connections","error","ports":[{"port","secure"}]}]}}, the five before ports only while the process can be reached; the ports are
  * the server's own and its extra ones, as its settings say</li>
  * <li>{@code POST setups}, body {@code {"kind","name","group","settings"}}: installs; 201 with {@code {"id"}}, or 422
  * with {@code {"problems"}}</li>
@@ -208,6 +208,8 @@ public class ApiServlet extends HttpServlet {
 					m.put("state", info.getState());
 					m.put("on", info.isOn());
 					m.put("restartNeeded", info.isRestartNeeded());
+					m.put("connections", info.getConnections());
+					m.put("error", info.getError());
 				}
 				m.put("ports", portsOf(req, s));
 				setups.add(m);
