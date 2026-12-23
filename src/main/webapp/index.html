@@ -16,6 +16,7 @@
 		<a href="#/dashboard">Dashboard</a>
 		<a href="#/">Installed servers</a>
 		<a href="#/install">Install a server</a>
+		<a href="#/java">Java</a>
 	</div>
 </nav>
 <div class="main">
@@ -86,6 +87,7 @@
 			<p class="note">The name is only for you. It can be changed later.</p>
 			<p id="nameProblem" class="problem" hidden></p>
 			<div id="groupChoice"></div>
+			<div id="vmChoice"></div>
 		</div>
 		<div id="step3" hidden>
 			<div id="installSettings"></div>
@@ -120,6 +122,14 @@
 			<button id="saveGlobal" type="button">Save</button>
 			<a class="cancel" href="#/">Back to the list</a>
 		</p>
+	</section>
+
+	<!-- which Java, and which options, the separate Java virtual machines are started with -->
+	<section id="javaPage" class="card" hidden>
+		<h2>Java</h2>
+		<p class="note">Servers with a VM name run in a separate Java virtual machine, one for each name. Choose here which Java and which options they are started with. A change applies the next time that virtual machine starts.</p>
+		<div id="javaForm"></div>
+		<p class="actions"><a class="cancel" href="#/">Back to the list</a></p>
 	</section>
 
 	<!-- one installed server: its settings, to see and to change -->

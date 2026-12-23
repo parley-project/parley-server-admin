@@ -95,7 +95,19 @@ class JmxManagerAccessTest {
 		access.signIn(session, "admin", "secret-pw");
 		ServerManagerMBean m = access.manager(session);
 		assertEquals("SampleServer", m.serverTypes().get(0).getId());
+		// what the Java page reads and writes crosses the connection
+		assertEquals(List.of(), m.setJavaSettings("", "", "-Xss1m"));
+		assertEquals("-Xss1m", m.javaSettings().getOptions());
+		assertTrue(m.checkJava(System.getProperty("java.home")).isOk());
+		assertEquals("options", m.setJavaSettings("", "", "-jar").get(0).getKey());
 		assertTrue(attributes.values().stream().noneMatch(v -> v instanceof String), "no password is kept in the session");
+
+		// what the Java page reads and writes crosses the connection
+		assertEquals(List.of(), m.setJavaSettings("mail", "", "-Xss1m"));
+		assertEquals("mail", m.javaSettings().getVms().get(0).getName());
+		assertTrue(m.javaSettings().getVms().get(0).getCommand().contains("-Xss1m"));
+		assertTrue(m.checkJava(System.getProperty("java.home")).isOk());
+		assertEquals("options", m.setJavaSettings("", "", "-jar").get(0).getKey());
 
 		access.signOut(session);
 		assertEquals(401, assertThrows(ManagerException.class, () -> access.manager(session)).getStatus());
@@ -136,6 +148,7 @@ class JmxManagerAccessTest {
 		JmxManagerAccess access = new JmxManagerAccess(port);
 		access.signIn(session, "admin", "secret-pw");
 		assertTrue(attributes.values().stream().noneMatch(v -> v instanceof String), "no password is kept in the session");
+
 		access.signOut(session);
 	}
 }

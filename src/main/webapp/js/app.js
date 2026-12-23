@@ -54,11 +54,11 @@
 		$('flash').hidden = !text;
 	}
 	function show(name) {
-		['dashboard', 'home', 'wizard', 'setup', 'groupPage', 'globalPage'].forEach(function (s) { $(s).hidden = s !== name; });
+		['dashboard', 'home', 'wizard', 'setup', 'groupPage', 'globalPage', 'javaPage'].forEach(function (s) { $(s).hidden = s !== name; });
 		// the side's link for the page on view
 		var links = document.querySelectorAll('.nav a');
 		for (var i = 0; i < links.length; i++) {
-			var page = name === 'dashboard' ? '#/dashboard' : name === 'wizard' ? '#/install' : '#/';
+			var page = name === 'dashboard' ? '#/dashboard' : name === 'wizard' ? '#/install' : name === 'javaPage' ? '#/java' : '#/';
 			links[i].classList.toggle('active', links[i].getAttribute('href') === page);
 		}
 	}
@@ -357,8 +357,10 @@
 
 	// A dialog with the file browser. It shows the servers folder of the data store, and the path chosen in it, such as
 	// tls/server.p12, is what the setting holds (the administration makes it the file the servers are given).
-	function browseForFile(title, input) {
-		api('GET', 'browse').then(function (r) {
+	// With findJava it shows the server's disk instead, to find a Java program, and the full path is taken.
+	function browseForFile(title, input, findJava) {
+		api('GET', findJava ? 'browse?for=java' : 'browse').then(function (r) {
+			var roots = (r.data && r.data.roots) || [];
 			var backdrop = make('div', null, 'backdrop');
 			var modal = make('div', null, 'modal wide');
 			var header = make('header');
@@ -387,7 +389,15 @@
 			ParleyFilesViewer.mount(host, {
 				api: 'files/api/',
 				pick: function (rootName, path) {
-					input.value = String(path).replace(/^\/+/, '');
+					var inside = String(path).replace(/^\/+/, '');
+					var root = roots.filter(function (x) { return x.name === rootName; })[0];
+					if (findJava) {
+						if (!root || !root.path) { message.textContent = 'Choose from the server disk.'; return; }
+						var sep = root.path.indexOf('\\') >= 0 ? '\\' : '/';
+						input.value = root.path.replace(/[\/\\]$/, '') + sep + inside.split('/').join(sep);
+					} else {
+						input.value = inside;
+					}
 					input.dispatchEvent(new Event('change'));
 					done();
 				}
@@ -761,6 +771,36 @@
 		return { element: wrap, value: function () { return select.value; } };
 	}
 
+	// The VM name of a server: typed, or picked from the names already in use.
+	function vmInput(selected) {
+		var wrap = make('div', null, 'setting');
+		var label = make('label', 'VM name');
+		label.setAttribute('for', 'vmName');
+		var input = make('input');
+		input.type = 'text';
+		input.id = 'vmName';
+		input.autocomplete = 'off';
+		input.maxLength = 50;
+		input.value = selected || '';
+		input.setAttribute('list', 'vmNames');
+		var list = make('datalist');
+		list.id = 'vmNames';
+		api('GET', 'setups').then(function (r) {
+			var seen = {};
+			((r.data && r.data.setups) || []).forEach(function (s) {
+				if (s.vm && !seen[s.vm]) { seen[s.vm] = true; list.appendChild(new Option(s.vm, s.vm)); }
+			});
+		});
+		var bad = make('p', '', 'field-problem');
+		bad.hidden = true;
+		wrap.appendChild(label);
+		wrap.appendChild(input);
+		wrap.appendChild(list);
+		wrap.appendChild(bad);
+		wrap.appendChild(make('p', 'Servers with the same VM name run together in a separate Java virtual machine. Leave it empty to run in the process that runs the servers. A running server moves when it is restarted.', 'help'));
+		return { element: wrap, value: function () { return input.value.trim(); }, bad: bad };
+	}
+
 	function loadGroups() {
 		return api('GET', 'groups').then(function (r) { groups = r.status === 200 ? r.data.groups : []; });
 	}
@@ -868,6 +908,7 @@
 			item.appendChild(line);
 			var facts = [];
 			if (s.ports && s.ports.length) { facts.push('Ports ' + portsText(s.ports)); }
+			if (s.vm) { facts.push('VM ' + s.vm); }
 			if (isRunning(s)) { facts.push(plural(s.connections, 'connection')); }
 			if (facts.length) { item.appendChild(make('div', facts.join(' \u00b7 '), 'facts')); }
 			if (s.error) { item.appendChild(make('div', s.error, 'err')); }
@@ -979,13 +1020,14 @@
 			}
 			var table = make('table', null, 'list');
 			var head = make('tr');
-			['Name', 'Server', 'Group', 'Ports', 'State', ''].forEach(function (h) { head.appendChild(make('th', h)); });
+			['Name', 'Server', 'Group', 'VM name', 'Ports', 'State', ''].forEach(function (h) { head.appendChild(make('th', h)); });
 			table.appendChild(head);
 			r.data.setups.forEach(function (s) {
 				var row = make('tr');
 				row.appendChild(make('td', s.name));
 				row.appendChild(make('td', labelOf(s.kind)));
 				row.appendChild(make('td', s.groupName));
+				row.appendChild(make('td', s.vm || ''));
 				row.appendChild(make('td', portsText(s.ports)));
 				row.appendChild(make('td', stateText(s)));
 				var cell = make('td');
@@ -1002,7 +1044,7 @@
 	// ---------------------------------------------------------------- installing: four steps
 
 	function install() {
-		wizard = { step: 1, id: '', detail: null, name: '', group: '', groupName: '', groupValues: {}, values: {}, form: null, groupPick: null };
+		wizard = { step: 1, id: '', detail: null, name: '', group: '', groupName: '', groupValues: {}, values: {}, form: null, groupPick: null, vm: '', vmPick: null };
 		loadGroups();
 		show('wizard');
 		wizardShow();
@@ -1029,6 +1071,9 @@
 			choice.textContent = '';
 			wizard.groupPick = groupSelect(wizard.group);
 			choice.appendChild(wizard.groupPick.element);
+			wizard.vmPick = vmInput(wizard.vm);
+			$('vmChoice').textContent = '';
+			$('vmChoice').appendChild(wizard.vmPick.element);
 		}
 		if (wizard.step === 3) { settingsStep(); }
 		if (wizard.step === 4) { review(); }
@@ -1092,6 +1137,8 @@
 		dl.appendChild(make('dd', wizard.name));
 		dl.appendChild(make('dt', 'Group'));
 		dl.appendChild(make('dd', wizard.groupName || 'None'));
+		dl.appendChild(make('dt', 'VM name'));
+		dl.appendChild(make('dd', wizard.vm || 'None: it runs in the process that runs the servers'));
 		var settings = wizard.detail.settings;
 		var given = inheritedFor(settings, wizard.allValues || wizard.groupValues);
 		var changed = settings.filter(function (s) {
@@ -1129,6 +1176,12 @@
 			}
 			wizard.name = name;
 			wizard.group = wizard.groupPick ? wizard.groupPick.value() : '';
+			wizard.vm = wizard.vmPick ? wizard.vmPick.value() : '';
+			if (wizard.vm && !/^[A-Za-z0-9_-]{1,50}$/.test(wizard.vm)) {
+				wizard.vmPick.bad.textContent = 'The VM name is letters, digits, - and _.';
+				wizard.vmPick.bad.hidden = false;
+				return;
+			}
 			wizard.step = 3;
 			wizardShow();
 		} else if (wizard.step === 3) {
@@ -1138,7 +1191,7 @@
 			wizardShow();
 		} else {
 			$('next').disabled = true;
-			api('POST', 'setups', { kind: wizard.id, name: wizard.name, group: wizard.group, settings: wizard.values }).then(function (r) {
+			api('POST', 'setups', { kind: wizard.id, name: wizard.name, group: wizard.group, vm: wizard.vm, settings: wizard.values }).then(function (r) {
 				if (r.status === 201) {
 					location.hash = '#/setup/' + encodeURIComponent(r.data.id);
 					flash(wizard.name + ' is installed. It is not started yet.');
@@ -1199,16 +1252,18 @@
 			if (!s.server) {
 				box.appendChild(make('p', (s.unavailable || ('The process that runs the servers has no ' + s.kind)) + ', so the settings can’t be shown or changed.', 'problem'));
 				$('save').disabled = true;
-				current = { id: id, name: name, nameBad: nameBad, form: null, pick: null, state: s.state };
+				current = { id: id, name: name, nameBad: nameBad, form: null, pick: null, vm: null, state: s.state };
 				return;
 			}
 			$('save').disabled = false;
 			var pick = groupSelect(s.group ? s.group.id : '');
 			box.appendChild(pick.element);
+			var vm = vmInput(s.vm);
+			box.appendChild(vm.element);
 			var form = settingsForm(s.server.settings, s.values, {
 				inherited: s.inherited, groupName: s.group ? s.group.name : '', inheritedFrom: s.inheritedFrom });
 			box.appendChild(form.element);
-			current = { id: id, name: name, nameBad: nameBad, form: form, pick: pick, state: s.state };
+			current = { id: id, name: name, nameBad: nameBad, form: form, pick: pick, vm: vm, state: s.state };
 		}).catch(function (e) { problem('That server could not be read: ' + e.message); });
 	}
 
@@ -1277,10 +1332,11 @@
 		flash('');
 		problem('');
 		current.nameBad.hidden = true;
+		current.vm.bad.hidden = true;
 		var form = current.form;
 		if (form.missing()) { problem('Some settings are required; they are marked.'); return; }
 		$('save').disabled = true;
-		api('PUT', 'setups/' + encodeURIComponent(current.id), { name: current.name.value, group: current.pick.value(), settings: form.collect() }).then(function (r) {
+		api('PUT', 'setups/' + encodeURIComponent(current.id), { name: current.name.value, group: current.pick.value(), vm: current.vm.value(), settings: form.collect() }).then(function (r) {
 			$('save').disabled = false;
 			if (r.status === 200) {
 				form.problems([]);
@@ -1292,6 +1348,7 @@
 				var rest = form.problems(r.data.problems);
 				rest.forEach(function (p) {
 					if (p.key === 'name') { current.nameBad.textContent = p.message; current.nameBad.hidden = false; }
+					if (p.key === 'vm') { current.vm.bad.textContent = p.message; current.vm.bad.hidden = false; }
 				});
 				problem('Some settings can’t be used; they are marked.');
 			} else {
@@ -1454,6 +1511,117 @@
 		}).catch(function (e) { problem('The group could not be made: ' + e.message); });
 	}
 
+	// ---------------------------------------------------------------- which Java the separate virtual machines use
+
+	// one box: the shared settings (name '') or one VM name's
+	function javaBox(data, name, vm) {
+		var shared = name === '';
+		var box = make('div', null, 'settingBox javaBox');
+		box.appendChild(make('h3', shared ? 'Every VM name' : 'VM name ' + name));
+		if (vm) { box.appendChild(make('p', vm.running ? 'Running now' : 'Not running', 'note')); }
+		var id = 'java-' + (name || 'shared');
+
+		var javaWrap = make('div', null, 'setting');
+		var javaLabel = make('label', 'Java');
+		javaLabel.setAttribute('for', id);
+		var row = make('div', null, 'groupRow');
+		var java = make('input');
+		java.type = 'text';
+		java.id = id;
+		java.autocomplete = 'off';
+		java.value = shared ? data.java : vm.java;
+		java.placeholder = shared ? data.managerJava : (data.java || data.managerJava);
+		var browse = make('button', 'Browse\u2026');
+		browse.type = 'button';
+		browse.addEventListener('click', function () { browseForFile('Choose a java program', java, true); });
+		var check = make('button', 'Check');
+		check.type = 'button';
+		var said = make('p', '', 'note');
+		var javaBad = make('p', '', 'field-problem');
+		javaBad.hidden = true;
+		check.addEventListener('click', function () {
+			javaBad.hidden = true;
+			said.textContent = '';
+			if (!java.value.trim()) { said.textContent = 'Empty: ' + java.placeholder + ' is used.'; return; }
+			check.disabled = true;
+			api('POST', 'java/check', { java: java.value.trim() }).then(function (r) {
+				check.disabled = false;
+				if (r.status !== 200) { throw new Error(plain(r.status)); }
+				if (r.data.ok) { said.textContent = r.data.message; } else { javaBad.textContent = r.data.message; javaBad.hidden = false; }
+			}).catch(function (e) { check.disabled = false; problem('It could not be checked: ' + e.message); });
+		});
+		row.appendChild(java);
+		row.appendChild(browse);
+		row.appendChild(check);
+		javaWrap.appendChild(javaLabel);
+		javaWrap.appendChild(row);
+		javaWrap.appendChild(said);
+		javaWrap.appendChild(javaBad);
+		javaWrap.appendChild(make('p', 'The java program, in the bin folder of a Java installation under ' + data.javaFolders.join(' or ')
+			+ '. Empty uses ' + java.placeholder + '.', 'help'));
+		box.appendChild(javaWrap);
+
+		var optionsWrap = make('div', null, 'setting');
+		var optionsLabel = make('label', 'Java options');
+		optionsLabel.setAttribute('for', id + '-options');
+		var options = make('input');
+		options.type = 'text';
+		options.id = id + '-options';
+		options.autocomplete = 'off';
+		options.value = shared ? data.options : vm.options;
+		var optionsBad = make('p', '', 'field-problem');
+		optionsBad.hidden = true;
+		optionsWrap.appendChild(optionsLabel);
+		optionsWrap.appendChild(options);
+		optionsWrap.appendChild(optionsBad);
+		optionsWrap.appendChild(make('p', shared ? 'Separated by spaces, such as -Xmx512m.'
+			: 'Added after the options of every VM name, so an option given in both takes this value.', 'help'));
+		box.appendChild(optionsWrap);
+
+		if (vm) {
+			box.appendChild(make('p', 'Command line', 'note'));
+			box.appendChild(make('pre', vm.command.join(' '), 'command'));
+		}
+		var save = make('button', 'Save');
+		save.type = 'button';
+		save.addEventListener('click', function () {
+			flash('');
+			problem('');
+			javaBad.hidden = true;
+			optionsBad.hidden = true;
+			save.disabled = true;
+			api('PUT', 'java', { vm: name, java: java.value.trim(), options: options.value.trim() }).then(function (r) {
+				save.disabled = false;
+				if (r.status === 200) { drawJava(r.data); flash('Saved.'); return; }
+				if (r.status !== 422) { throw new Error((r.data && r.data.message) || plain(r.status)); }
+				r.data.problems.forEach(function (p) {
+					var bad = p.key === 'java' ? javaBad : optionsBad;
+					bad.textContent = bad.hidden ? p.message : bad.textContent + ' ' + p.message;
+					bad.hidden = false;
+				});
+			}).catch(function (e) { save.disabled = false; problem('It could not be saved: ' + e.message); });
+		});
+		box.appendChild(make('p', null, 'actions')).appendChild(save);
+		return box;
+	}
+
+	function drawJava(data) {
+		var box = $('javaForm');
+		box.textContent = '';
+		box.appendChild(javaBox(data, '', null));
+		data.vms.forEach(function (vm) { box.appendChild(javaBox(data, vm.name, vm)); });
+		if (!data.vms.length) { box.appendChild(make('p', 'No server has a VM name yet. Give one on a server\u2019s page.', 'note')); }
+	}
+
+	function javaPage() {
+		show('javaPage');
+		$('javaForm').textContent = '';
+		api('GET', 'java').then(function (r) {
+			if (r.status !== 200) { throw new Error(plain(r.status)); }
+			drawJava(r.data);
+		}).catch(function (e) { problem('The Java settings could not be read: ' + e.message); });
+	}
+
 	// ---------------------------------------------------------------- pages
 
 	// told on the list, after the page that sent a person there is gone (a page that no longer has what it showed, a deleted server)
@@ -1480,6 +1648,7 @@
 		if (location.hash === '' || parts[0] === 'dashboard') { flash(''); dashboard(); }
 		else if (parts[0] === 'install') { flash(''); install(); }
 		else if (parts[0] === 'global') { flash(''); globalPage(); }
+		else if (parts[0] === 'java') { flash(''); javaPage(); }
 		else if (parts[0] === 'group' && parts[1]) { flash(''); group(decodeURIComponent(parts[1])); }
 		else if (parts[0] === 'setup' && parts[1]) { if (!flashed) { flash(''); } setup(decodeURIComponent(parts[1])); }
 		else { flash(''); home(); }

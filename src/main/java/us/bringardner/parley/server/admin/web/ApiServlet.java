@@ -201,6 +201,7 @@ public class ApiServlet extends HttpServlet {
 				m.put("id", s.getId());
 				m.put("kind", s.getKind());
 				m.put("name", s.getName());
+				m.put("vm", s.getVm());
 				m.put("group", g == null ? "" : g.getId());
 				m.put("groupName", g == null ? "" : g.getName());
 				SetupInfo info = states.get(s.getId());
@@ -234,6 +235,8 @@ public class ApiServlet extends HttpServlet {
 				groups.add(m);
 			}
 			send(res, 200, Map.of("groups", groups));
+		} else if (p.length == 1 && p[0].equals("java")) {
+			send(res, 200, java(manager(req).javaSettings()));
 		} else if (p.length == 1 && p[0].equals("browse")) {
 			browse(req, res);
 		} else if (p.length == 1 && p[0].equals("global")) {
@@ -304,13 +307,17 @@ public class ApiServlet extends HttpServlet {
 			String name = text(body.get("name"));
 			String groupId = text(body.get("group"));
 			Map<String, String> values = values(body);
-			List<Map<String, String>> problems = setupProblems(e, name, "", groupId, values);
+			String vm = text(body.get("vm")).trim();
+			List<Map<String, String>> problems = new ArrayList<>(setupProblems(e, name, "", groupId, values));
+			problems.addAll(vmProblems(vm));
 			if (!problems.isEmpty()) {
 				send(res, 422, Map.of("problems", problems));
 				return;
 			}
 			keepSecrets(m, "setup-" + name.trim(), values);
 			Setup s = store().create(e.getId(), name.trim(), groupId, kept(e, values, groupValues(groupId)));
+			store().setVm(s.getId(), vm);
+			s = store().get(s.getId());
 			try {
 				List<Map<String, String>> refused = push(m, e, s, groupValues(groupId));
 				if (!refused.isEmpty()) {
@@ -324,6 +331,9 @@ public class ApiServlet extends HttpServlet {
 				throw ex;
 			}
 			send(res, 201, Map.of("id", s.getId()));
+		} else if (p.length == 2 && p[0].equals("java") && p[1].equals("check")) {
+			ServerManagerMBean.JavaCheckInfo check = manager(req).checkJava(text(body(req).get("java")));
+			send(res, 200, Map.of("ok", check.isOk(), "message", check.getMessage()));
 		} else if (p.length == 1 && p[0].equals("groups")) {
 			Map<String, Object> body = body(req);
 			String name = text(body.get("name"));
@@ -388,7 +398,22 @@ public class ApiServlet extends HttpServlet {
 	@Override
 	protected void doPut(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
 		String[] p = path(req);
-		if (p.length == 1 && p[0].equals("global")) {
+		if (p.length == 1 && p[0].equals("java")) {
+			Map<String, Object> body = body(req);
+			String vm = text(body.get("vm")).trim();
+			List<Map<String, String>> problems = vmProblems(vm);
+			if (problems.isEmpty()) {
+				problems = new ArrayList<>();
+				for (ProblemInfo x : manager(req).setJavaSettings(vm, text(body.get("java")), text(body.get("options")))) {
+					problems.add(Map.of("key", x.getKey(), "message", x.getMessage()));
+				}
+			}
+			if (problems.isEmpty()) {
+				send(res, 200, java(manager(req).javaSettings()));
+			} else {
+				send(res, 422, Map.of("problems", problems));
+			}
+		} else if (p.length == 1 && p[0].equals("global")) {
 			saveGlobal(req, res);
 		} else if (p.length == 2 && p[0].equals("setups")) {
 			Setup current = store().get(p[1]);
@@ -406,14 +431,17 @@ public class ApiServlet extends HttpServlet {
 			String name = text(body.get("name"));
 			String groupId = text(body.get("group"));
 			Map<String, String> values = values(body);
-			List<Map<String, String>> problems = setupProblems(e, name, current.getId(), groupId, values);
+			// a body that says nothing about it leaves the VM name as it is
+			String vm = body.containsKey("vm") ? text(body.get("vm")).trim() : current.getVm();
+			List<Map<String, String>> problems = new ArrayList<>(setupProblems(e, name, current.getId(), groupId, values));
+			problems.addAll(vmProblems(vm));
 			if (!problems.isEmpty()) {
 				send(res, 422, Map.of("problems", problems));
 				return;
 			}
 			keepSecrets(m, "setup-" + current.getId(), values);
 			Setup changed = new Setup(current.getId(), current.getKind(), name.trim(), groupId,
-					kept(e, values, groupValues(groupId)));
+					kept(e, values, groupValues(groupId)), vm);
 			// the process first: what it refuses is not saved
 			List<Map<String, String>> refused = push(m, e, changed, groupValues(groupId));
 			if (!refused.isEmpty()) {
@@ -421,6 +449,7 @@ public class ApiServlet extends HttpServlet {
 				return;
 			}
 			store().update(changed.getId(), changed.getName(), groupId, changed.getValues());
+			store().setVm(changed.getId(), vm);
 			send(res, 200, Map.of("id", current.getId()));
 		} else if (p.length == 2 && p[0].equals("groups")) {
 			Group current = store().getGroup(p[1]);
@@ -506,6 +535,35 @@ public class ApiServlet extends HttpServlet {
 		for (ProblemInfo p : refused) {
 			ret.add(Map.of("key", p.getKey(), "message", p.getMessage()));
 		}
+		if (ret.isEmpty() && !m.setup(s.getId()).getVmName().equals(s.getVm())) {
+			m.setVmName(s.getId(), s.getVm());
+		}
+		return ret;
+	}
+
+	/** what is wrong with a VM name, empty if nothing */
+	private static List<Map<String, String>> vmProblems(String vm) {
+		return vm.isEmpty() || vm.matches("[A-Za-z0-9_-]{1,50}") ? List.of()
+				: List.of(Map.of("key", "vm", "message", "The VM name is letters, digits, - and _, at most 50 of them."));
+	}
+
+	private static Map<String, Object> java(ServerManagerMBean.JavaInfo info) {
+		Map<String, Object> ret = new LinkedHashMap<>();
+		ret.put("managerJava", info.getManagerJava());
+		ret.put("javaFolders", info.getJavaFolders());
+		ret.put("java", info.getJava());
+		ret.put("options", info.getOptions());
+		List<Map<String, Object>> vms = new ArrayList<>();
+		for (ServerManagerMBean.VmInfo v : info.getVms()) {
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("name", v.getName());
+			m.put("java", v.getJava());
+			m.put("options", v.getOptions());
+			m.put("command", v.getCommand());
+			m.put("running", v.isRunning());
+			vms.add(m);
+		}
+		ret.put("vms", vms);
 		return ret;
 	}
 
@@ -616,6 +674,7 @@ public class ApiServlet extends HttpServlet {
 		m.put("id", s.getId());
 		m.put("kind", s.getKind());
 		m.put("name", s.getName());
+		m.put("vm", s.getVm());
 		Group g = store().getGroup(s.getGroup());
 		m.put("group", g == null ? null : Map.of("id", g.getId(), "name", g.getName()));
 		m.put("values", s.getValues());
@@ -766,13 +825,21 @@ public class ApiServlet extends HttpServlet {
 	 */
 	private void browse(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
 		manager(req);
+		// what the file browser shows until the next of these calls: the data store's files, or the disk to find a Java
+		boolean findJava = "java".equals(req.getParameter("for"));
+		AdminFiles.findJava(req.getSession(true), findJava);
 		List<Map<String, Object>> roots = new ArrayList<>();
 		Object attribute = getServletContext().getAttribute(AdminFiles.ATTRIBUTE);
 		if (attribute instanceof AdminFiles) {
-			for (us.bringardner.parley.files.viewer.web.FileRoot r : ((AdminFiles) attribute).roots()) {
+			AdminFiles files = (AdminFiles) attribute;
+			for (us.bringardner.parley.files.viewer.web.FileRoot r : findJava ? files.diskRoots() : files.roots()) {
 				Map<String, Object> m = new LinkedHashMap<>();
 				m.put("name", r.getName());
 				m.put("readOnly", r.isReadOnly());
+				if (findJava) {
+					// what a path chosen in it starts with
+					m.put("path", r.getRoot().getAbsolutePath());
+				}
 				roots.add(m);
 			}
 		}

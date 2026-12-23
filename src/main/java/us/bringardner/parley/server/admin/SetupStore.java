@@ -57,7 +57,7 @@ public class SetupStore {
 		try {
 			List<Setup> ret = new ArrayList<>();
 			for (String[] line : readIndex()) {
-				ret.add(new Setup(line[0], line[1], line[2], line[3], readValues(setupFile(line[1], line[0]))));
+				ret.add(new Setup(line[0], line[1], line[2], line[3], readValues(setupFile(line[1], line[0])), line[4]));
 			}
 			return ret;
 		} catch (IOException e) {
@@ -98,7 +98,7 @@ public class SetupStore {
 			String id = UUID.randomUUID().toString();
 			List<String[]> index = readIndex();
 			writeValues(setupFile(kind, id), values);
-			index.add(new String[] { id, kind, name, group == null ? "" : group });
+			index.add(new String[] { id, kind, name, group == null ? "" : group, "" });
 			writeIndex(index);
 			return new Setup(id, kind, name, group, values);
 		} catch (IOException e) {
@@ -131,10 +131,30 @@ public class SetupStore {
 					line[2] = name;
 					line[3] = group == null ? "" : group;
 					writeIndex(index);
-					return new Setup(id, line[1], name, line[3], values);
+					return new Setup(id, line[1], name, line[3], values, line[4]);
 				}
 			}
 			return null;
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
+	/**
+	 * Keep the VM name of an installed server.
+	 *
+	 * @param vm the VM name, empty for none; letters, digits, - and _
+	 */
+	public synchronized void setVm(String id, String vm) {
+		try {
+			List<String[]> index = readIndex();
+			for (String[] line : index) {
+				if (line[0].equals(id)) {
+					line[4] = vm == null ? "" : vm;
+					writeIndex(index);
+					return;
+				}
+			}
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}
@@ -346,16 +366,16 @@ public class SetupStore {
 			}
 			// a line from before there were groups has no fourth field
 			ret.add(new String[] { f[0], f[1], URLDecoder.decode(f[2].trim(), StandardCharsets.UTF_8),
-					f.length > 3 ? f[3].trim() : "" });
+					f.length > 3 ? f[3].trim() : "", f.length > 4 ? f[4].trim() : "" });
 		}
 		return ret;
 	}
 
 	private void writeIndex(List<String[]> index) throws IOException {
-		StringBuilder buf = new StringBuilder("# uuid,kind,name,group\n");
+		StringBuilder buf = new StringBuilder("# uuid,kind,name,group,vm\n");
 		for (String[] line : index) {
 			buf.append(line[0]).append(',').append(line[1]).append(',')
-					.append(URLEncoder.encode(line[2], StandardCharsets.UTF_8)).append(',').append(line[3]).append('\n');
+					.append(URLEncoder.encode(line[2], StandardCharsets.UTF_8)).append(',').append(line[3]).append(',').append(line[4]).append('\n');
 		}
 		replace(folder.getChild(INDEX), buf.toString().getBytes(StandardCharsets.UTF_8));
 	}

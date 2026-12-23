@@ -2,6 +2,12 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Added (2026-12-23: servers in separate Java virtual machines)
+
+- Each server can be given a **VM name**. Servers with the same name run together in one Java virtual machine of their own; a blank name runs the server in the manager's, as before. The name is asked for when a server is installed, can be changed on its page, and is shown in the list of servers and on the dashboard.
+- A new **Java** page chooses which Java and which options are used, for all server VMs and for each VM name, and shows the command line each name is started with. A Java is checked before it is used.
+- The Java page's **Browse** shows the server's disk, read only, as the account the application runs under.
+
 ### Added (2026-12-23: pseudo terminals for SSH shells)
 
 - The war carries **pty4j**, so an SSH server started by the application can give an interactive login to an operating

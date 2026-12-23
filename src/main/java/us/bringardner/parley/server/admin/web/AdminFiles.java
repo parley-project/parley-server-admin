@@ -25,6 +25,9 @@ import us.bringardner.parley.server.admin.ManagerException;
  * administration's data store, where files may be uploaded and changed, and a path chosen in it is the path a setting
  * holds. A file somewhere else is moved or uploaded there first. It has no Connect, so it reaches nothing else. Only a
  * person who has signed in to this application is let in.
+ * <p>
+ * To find a Java for a server VM it shows the disk of the server instead, read only, as the account this application runs
+ * under ({@link #findJava}).
  *
  * @since 2.0.1
  */
@@ -36,6 +39,7 @@ public final class AdminFiles implements FilesHost {
 	/** The servlet context attribute that holds the {@link AdminFiles} */
 	public static final String ATTRIBUTE = AdminFiles.class.getName();
 
+	private static final String FIND_JAVA = AdminFiles.class.getName() + ".findJava";
 	private static final String CSRF = AdminFiles.class.getName() + ".csrf";
 	private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -78,7 +82,7 @@ public final class AdminFiles implements FilesHost {
 			}
 			token = held.toString();
 		}
-		List<FileRoot> roots = roots();
+		List<FileRoot> roots = Boolean.TRUE.equals(session.getAttribute(FIND_JAVA)) ? diskRoots() : roots();
 		return new FilesAccess() {
 			@Override
 			public String getUser() {
@@ -95,6 +99,26 @@ public final class AdminFiles implements FilesHost {
 				return roots;
 			}
 		};
+	}
+
+	/** @param on true to show the server's disk, false to show the data store's files */
+	static void findJava(HttpSession session, boolean on) {
+		session.setAttribute(FIND_JAVA, on);
+	}
+
+	/** @return the disk of the machine this application runs on, read only */
+	public List<FileRoot> diskRoots() {
+		List<FileRoot> ret = new ArrayList<>();
+		us.bringardner.parley.files.fileproxy.FileProxyFactory factory = new us.bringardner.parley.files.fileproxy.FileProxyFactory();
+		for (java.io.File root : java.io.File.listRoots()) {
+			try {
+				String path = root.getPath();
+				ret.add(new FileRoot(path.equals("/") ? "Server disk" : "Server disk " + path, factory.createFileSource(path), true));
+			} catch (IOException e) {
+				context.log("The file browser can't show " + root + ": " + e.getMessage());
+			}
+		}
+		return ret;
 	}
 
 	/** @return what the browser shows: the files folder of the data store (made when it is not there); nothing while the data store is not set */

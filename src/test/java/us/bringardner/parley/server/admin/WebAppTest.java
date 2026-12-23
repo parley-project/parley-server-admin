@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 
+import us.bringardner.parley.server.admin.web.AdminFiles;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.AfterEach;
@@ -178,6 +179,55 @@ class WebAppTest {
 	}
 
 	private static final ObjectMapper JSON = new ObjectMapper();
+
+	@Test
+	void aVmNameIsKeptHereAndGivenToTheProcess() throws Exception {
+		String settings = "\"settings\":{\"" + ds() + "\":\"sample\"}";
+		Response bad = send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"one\",\"vm\":\"two words\"," + settings + "}");
+		assertEquals(422, bad.statusCode(), bad.body());
+		assertEquals("vm", JSON.readTree(bad.body()).get("problems").get(0).get("key").asText());
+
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"one\",\"vm\":\"mail\"," + settings + "}"));
+		assertEquals("mail", manager.setup(id).getVmName());
+		assertEquals("mail", JSON.readTree(get("/api/setups/" + id).body()).get("vm").asText());
+		assertEquals("mail", JSON.readTree(get("/api/setups").body()).get("setups").get(0).get("vm").asText());
+
+		// a change that says nothing about it leaves it
+		assertEquals(200, send("PUT", "/api/setups/" + id, "{\"name\":\"one\"," + settings + "}").statusCode());
+		assertEquals("mail", manager.setup(id).getVmName());
+		assertEquals(200, send("PUT", "/api/setups/" + id, "{\"name\":\"one\",\"vm\":\"\"," + settings + "}").statusCode());
+		assertEquals("", manager.setup(id).getVmName());
+	}
+
+	@Test
+	void theJavaPageShowsAndKeepsWhichJavaAndOptions() throws Exception {
+		idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"one\",\"vm\":\"mail\",\"settings\":{\"" + ds() + "\":\"sample\"}}"));
+		assertEquals(200, send("PUT", "/api/java", "{\"vm\":\"\",\"java\":\"\",\"options\":\"-Xmx256m\"}").statusCode());
+		Response saved = send("PUT", "/api/java", "{\"vm\":\"mail\",\"java\":\"\",\"options\":\"-Xss1m\"}");
+		assertEquals(200, saved.statusCode(), saved.body());
+		JsonNode java = JSON.readTree(get("/api/java").body());
+		assertEquals("-Xmx256m", java.get("options").asText());
+		assertEquals("mail", java.get("vms").get(0).get("name").asText());
+		assertTrue(java.get("vms").get(0).get("command").toString().contains("-Xss1m"), java.toString());
+
+		Response refused = send("PUT", "/api/java", "{\"vm\":\"\",\"java\":\"/bin/sh\",\"options\":\"-javaagent:x.jar\"}");
+		assertEquals(422, refused.statusCode(), refused.body());
+		assertEquals(2, JSON.readTree(refused.body()).get("problems").size(), refused.body());
+		assertEquals("-Xmx256m", JSON.readTree(get("/api/java").body()).get("options").asText(), "nothing was kept");
+
+		JsonNode check = JSON.readTree(send("POST", "/api/java/check",
+				"{\"java\":\"" + System.getProperty("java.home").replace("\\", "\\\\") + "\"}").body());
+		assertTrue(check.get("ok").asBoolean(), check.toString());
+	}
+
+	@Test
+	void theFileBrowserShowsTheDiskOnlyWhileAJavaIsBeingFound() throws Exception {
+		JsonNode disk = JSON.readTree(get("/api/browse?for=java").body()).get("roots");
+		assertTrue(disk.get(0).get("readOnly").asBoolean(), disk.toString());
+		assertTrue(disk.get(0).has("path"), disk.toString());
+		JsonNode files = JSON.readTree(get("/api/browse").body()).get("roots");
+		assertEquals(AdminFiles.FILES_NAME, files.get(0).get("name").asText());
+	}
 
 	/** the full name of a setting of SampleServer, found by what the server says, not by knowing it */
 	private JsonNode settingEnding(String end) throws Exception {

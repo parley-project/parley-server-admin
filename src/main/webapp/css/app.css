@@ -365,3 +365,9 @@ table.list { width: 100%; border-collapse: collapse; background: var(--field); c
 .box .memberName { font-weight: 600; }
 .box .err { color: var(--bad); background: var(--field); border-radius: 6px; padding: 4px 8px; font-size: 12.5px; word-break: break-word; }
 .box .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* the Java page: one box for the shared settings and one for each VM name */
+.javaBox h3 { margin: 10px 0 6px; }
+.javaBox .groupRow input { flex: 1; min-width: 0; }
+.javaBox .setting > input { width: 100%; }
+pre.command { white-space: pre-wrap; word-break: break-all; font-size: 0.85em; max-height: 8em; overflow: auto; }

@@ -16,6 +16,7 @@ public final class Setup {
 	private final String name;
 	private final String group;
 	private final Map<String, String> values;
+	private final String vm;
 
 	public Setup(String id, String kind, String name, Map<String, String> values) {
 		this(id, kind, name, "", values);
@@ -25,6 +26,14 @@ public final class Setup {
 	 * @param group the id of the {@link Group} it is in, empty for none
 	 */
 	public Setup(String id, String kind, String name, String group, Map<String, String> values) {
+		this(id, kind, name, group, values, "");
+	}
+
+	/**
+	 * @param vm the VM name it runs under, empty for the process that runs the servers
+	 */
+	public Setup(String id, String kind, String name, String group, Map<String, String> values, String vm) {
+		this.vm = vm == null ? "" : vm;
 		this.id = id;
 		this.kind = kind;
 		this.name = name;
@@ -49,6 +58,11 @@ public final class Setup {
 	/** @return the id of the group it is in, empty if it is in none */
 	public String getGroup() {
 		return group;
+	}
+
+	/** @return the VM name: servers with the same one run together in a separate Java virtual machine; empty for none */
+	public String getVm() {
+		return vm;
 	}
 
 	/** @return the settings that were set, by full name */
