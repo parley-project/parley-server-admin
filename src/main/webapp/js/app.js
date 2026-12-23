@@ -392,7 +392,7 @@
 					var inside = String(path).replace(/^\/+/, '');
 					var root = roots.filter(function (x) { return x.name === rootName; })[0];
 					if (findJava) {
-						if (!root || !root.path) { message.textContent = 'Choose from the server disk.'; return; }
+						if (!root || !root.path) { message.textContent = 'Choose from a Java folder.'; return; }
 						var sep = root.path.indexOf('\\') >= 0 ? '\\' : '/';
 						input.value = root.path.replace(/[\/\\]$/, '') + sep + inside.split('/').join(sep);
 					} else {
@@ -1553,7 +1553,34 @@
 		row.appendChild(java);
 		row.appendChild(browse);
 		row.appendChild(check);
+		var pick = make('select');
+		pick.id = id + '-found';
+		pick.setAttribute('aria-label', 'Java found on the server');
+		var choose = make('option', data.found.length ? 'Pick a Java found on the server\u2026' : 'No Java was found on the server');
+		choose.value = '';
+		pick.appendChild(choose);
+		data.found.forEach(function (f) {
+			var o = make('option', 'Java ' + f.version + (f.newEnough ? '' : ' (too old)') + ' \u2014 ' + f.program);
+			o.value = f.program;
+			o.disabled = !f.newEnough;
+			pick.appendChild(o);
+		});
+		// the list shows the one in the box, when it is one of those found
+		function showPicked() {
+			pick.value = java.value;
+			if (pick.selectedIndex < 0) { pick.value = ''; }
+		}
+		pick.addEventListener('change', function () {
+			if (!pick.value) { return; }
+			java.value = pick.value;
+			said.textContent = '';
+			javaBad.hidden = true;
+		});
+		java.addEventListener('input', showPicked);
+		java.addEventListener('change', showPicked);
+		showPicked();
 		javaWrap.appendChild(javaLabel);
+		javaWrap.appendChild(pick);
 		javaWrap.appendChild(row);
 		javaWrap.appendChild(said);
 		javaWrap.appendChild(javaBad);

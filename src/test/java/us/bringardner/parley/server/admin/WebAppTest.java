@@ -221,10 +221,15 @@ class WebAppTest {
 	}
 
 	@Test
-	void theFileBrowserShowsTheDiskOnlyWhileAJavaIsBeingFound() throws Exception {
-		JsonNode disk = JSON.readTree(get("/api/browse?for=java").body()).get("roots");
-		assertTrue(disk.get(0).get("readOnly").asBoolean(), disk.toString());
-		assertTrue(disk.get(0).has("path"), disk.toString());
+	void theFileBrowserShowsTheJavaFoldersOnlyWhileAJavaIsBeingFound() throws Exception {
+		JsonNode java = JSON.readTree(get("/api/java").body());
+		JsonNode roots = JSON.readTree(get("/api/browse?for=java").body()).get("roots");
+		assertEquals(java.get("javaFolders").size(), roots.size(), roots.toString());
+		for (int i = 0; i < roots.size(); i++) {
+			assertTrue(roots.get(i).get("readOnly").asBoolean(), roots.toString());
+			assertEquals(java.get("javaFolders").get(i).asText(), roots.get(i).get("name").asText());
+		}
+		assertTrue(java.get("found").size() > 0, "the one running the test at least: " + java);
 		JsonNode files = JSON.readTree(get("/api/browse").body()).get("roots");
 		assertEquals(AdminFiles.FILES_NAME, files.get(0).get("name").asText());
 	}

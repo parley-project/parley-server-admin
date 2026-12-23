@@ -564,6 +564,15 @@ public class ApiServlet extends HttpServlet {
 			vms.add(m);
 		}
 		ret.put("vms", vms);
+		List<Map<String, Object>> found = new ArrayList<>();
+		for (ServerManagerMBean.FoundJava j : info.getFound()) {
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("program", j.getProgram());
+			m.put("version", j.getVersion());
+			m.put("newEnough", j.isNewEnough());
+			found.add(m);
+		}
+		ret.put("found", found);
 		return ret;
 	}
 
@@ -824,15 +833,16 @@ public class ApiServlet extends HttpServlet {
 	 * setting holds (decisions T248, T250).
 	 */
 	private void browse(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
-		manager(req);
-		// what the file browser shows until the next of these calls: the data store's files, or the disk to find a Java
+		ServerManagerMBean process = manager(req);
+		// what the file browser shows until the next of these calls: the data store's files, or the Java folders
 		boolean findJava = "java".equals(req.getParameter("for"));
-		AdminFiles.findJava(req.getSession(true), findJava);
+		List<String> javaFolders = findJava ? process.javaSettings().getJavaFolders() : null;
+		AdminFiles.findJava(req.getSession(true), javaFolders);
 		List<Map<String, Object>> roots = new ArrayList<>();
 		Object attribute = getServletContext().getAttribute(AdminFiles.ATTRIBUTE);
 		if (attribute instanceof AdminFiles) {
 			AdminFiles files = (AdminFiles) attribute;
-			for (us.bringardner.parley.files.viewer.web.FileRoot r : findJava ? files.diskRoots() : files.roots()) {
+			for (us.bringardner.parley.files.viewer.web.FileRoot r : findJava ? files.javaRoots(javaFolders) : files.roots()) {
 				Map<String, Object> m = new LinkedHashMap<>();
 				m.put("name", r.getName());
 				m.put("readOnly", r.isReadOnly());

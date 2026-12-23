@@ -26,8 +26,8 @@ import us.bringardner.parley.server.admin.ManagerException;
  * holds. A file somewhere else is moved or uploaded there first. It has no Connect, so it reaches nothing else. Only a
  * person who has signed in to this application is let in.
  * <p>
- * To find a Java for a server VM it shows the disk of the server instead, read only, as the account this application runs
- * under ({@link #findJava}).
+ * To find a Java for a server VM it shows instead the folders Java may be chosen from, read only, as the account this
+ * application runs under ({@link #findJava}).
  *
  * @since 2.0.1
  */
@@ -82,7 +82,8 @@ public final class AdminFiles implements FilesHost {
 			}
 			token = held.toString();
 		}
-		List<FileRoot> roots = Boolean.TRUE.equals(session.getAttribute(FIND_JAVA)) ? diskRoots() : roots();
+		Object java = session.getAttribute(FIND_JAVA);
+		List<FileRoot> roots = java instanceof String[] ? javaRoots(List.of((String[]) java)) : roots();
 		return new FilesAccess() {
 			@Override
 			public String getUser() {
@@ -101,21 +102,23 @@ public final class AdminFiles implements FilesHost {
 		};
 	}
 
-	/** @param on true to show the server's disk, false to show the data store's files */
-	static void findJava(HttpSession session, boolean on) {
-		session.setAttribute(FIND_JAVA, on);
+	/** @param folders the folders Java may be chosen from, or null to show the data store's files */
+	static void findJava(HttpSession session, List<String> folders) {
+		session.setAttribute(FIND_JAVA, folders == null ? null : folders.toArray(new String[0]));
 	}
 
-	/** @return the disk of the machine this application runs on, read only */
-	public List<FileRoot> diskRoots() {
+	/** @return the folders Java may be chosen from that are on this machine, read only */
+	public List<FileRoot> javaRoots(List<String> folders) {
 		List<FileRoot> ret = new ArrayList<>();
 		us.bringardner.parley.files.fileproxy.FileProxyFactory factory = new us.bringardner.parley.files.fileproxy.FileProxyFactory();
-		for (java.io.File root : java.io.File.listRoots()) {
+		for (String folder : folders) {
 			try {
-				String path = root.getPath();
-				ret.add(new FileRoot(path.equals("/") ? "Server disk" : "Server disk " + path, factory.createFileSource(path), true));
+				us.bringardner.parley.files.FileSource f = factory.createFileSource(folder);
+				if (f.isDirectory()) {
+					ret.add(new FileRoot(folder, f, true));
+				}
 			} catch (IOException e) {
-				context.log("The file browser can't show " + root + ": " + e.getMessage());
+				context.log("The file browser can't show " + folder + ": " + e.getMessage());
 			}
 		}
 		return ret;

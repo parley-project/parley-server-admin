@@ -371,3 +371,4 @@ table.list { width: 100%; border-collapse: collapse; background: var(--field); c
 .javaBox .groupRow input { flex: 1; min-width: 0; }
 .javaBox .setting > input { width: 100%; }
 pre.command { white-space: pre-wrap; word-break: break-all; font-size: 0.85em; max-height: 8em; overflow: auto; }
+.javaBox select { max-width: 100%; margin-bottom: 6px; }
