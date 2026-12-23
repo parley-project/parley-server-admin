@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Parley Server Admin</title>
 <link rel="icon" type="image/png" href="brand/parley-icon-32.png">
+<!-- frames show only this application's own: a server's page can't send its frame to another site -->
+<meta http-equiv="Content-Security-Policy" content="frame-src 'self'">
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="parley-files/viewer.css">
 </head>

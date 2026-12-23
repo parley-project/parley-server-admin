@@ -1293,10 +1293,77 @@
 		}).catch(function () { /* none is offered */ });
 	}
 
+	// stops listening to the server page on view
+	var closeServerPage = null;
+
 	function leaveServerPage() {
+		if (closeServerPage) { closeServerPage(); closeServerPage = null; }
 		$('serverPageBody').textContent = '';
-		var styles = $('serverPageStyles');
-		if (styles) { styles.remove(); }
+	}
+
+	// this application's style rules, for the frame of a server's page, which can't load them itself
+	function lookRules(sheets) {
+		var all = '';
+		Array.prototype.forEach.call(sheets, function (sheet) {
+			try {
+				Array.prototype.forEach.call(sheet.cssRules, function (rule) {
+					all += rule.styleSheet ? lookRules([rule.styleSheet]) : rule.cssText + '\n';
+				});
+			} catch (e) { /* a sheet from elsewhere can't be read */ }
+		});
+		return all;
+	}
+
+	function currentTheme() { return document.documentElement.getAttribute('data-theme') || ''; }
+
+	/*
+	 * A server's page is someone else's code, so it runs in a sandboxed frame with an origin of its own: it can't reach
+	 * this application, its sign-in or the network. All it can do is have a request passed on to its own server, as the
+	 * person signed in.
+	 */
+	function frameServerPage(id, script, styles) {
+		var frame = make('iframe');
+		frame.className = 'server-page';
+		frame.title = 'The server\u2019s own page';
+		frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals');
+		var runner = new URL('js/page-frame.js', document.baseURI).href;
+		var policy = 'default-src \'none\'; script-src ' + runner + ' blob:; style-src \'unsafe-inline\'; img-src data:; '
+			+ 'form-action \'none\'; base-uri \'none\'';
+		var loads = 0;
+
+		function send(message) {
+			// the frame's origin is its own, which has no name to send to
+			if (frame.contentWindow) { frame.contentWindow.postMessage(message, '*'); }
+		}
+		function answer(m) {
+			api('POST', 'setups/' + encodeURIComponent(id) + '/web', { method: String(m.method), path: String(m.path), body: m.body }).then(function (r) {
+				if (r.status === 200) { send({ parley: 'reply', n: m.n, data: r.data }); }
+				else { send({ parley: 'reply', n: m.n, error: (r.data && r.data.message) || plain(r.status) }); }
+			}).catch(function () { send({ parley: 'reply', n: m.n, error: plain(0) }); });
+		}
+		function listen(event) {
+			if (event.source !== frame.contentWindow || !event.data) { return; }
+			var m = event.data;
+			if (m.parley === 'ready') { send({ parley: 'page', script: script, styles: styles, look: lookRules(document.styleSheets), theme: currentTheme() }); }
+			else if (m.parley === 'call') { answer(m); }
+			else if (m.parley === 'failed') { problem('That server\u2019s page could not be opened: ' + String(m.message)); }
+		}
+		var themes = new MutationObserver(function () { send({ parley: 'theme', theme: currentTheme() }); });
+		function close() {
+			window.removeEventListener('message', listen);
+			themes.disconnect();
+		}
+		window.addEventListener('message', listen);
+		themes.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+		// a second load means the page sent the frame somewhere else: whatever is there is not listened to
+		frame.addEventListener('load', function () {
+			loads += 1;
+			if (loads > 1) { close(); frame.remove(); problem('That server\u2019s page was closed: it tried to leave its frame\u2019s document.'); }
+		});
+		frame.srcdoc = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + policy + '">'
+			+ '</head><body class="card"><script src="' + runner + '"><\/script></body></html>';
+		$('serverPageBody').appendChild(frame);
+		return close;
 	}
 
 	function serverPage(id) {
@@ -1304,26 +1371,19 @@
 		leaveServerPage();
 		$('serverPageTitle').textContent = '';
 		$('serverPageBack').href = '#/setup/' + encodeURIComponent(id);
-		var styles = make('link');
-		styles.rel = 'stylesheet';
-		styles.id = 'serverPageStyles';
-		styles.href = pageFileUrl(id, 'page.css');
-		document.head.appendChild(styles);
-		var box = make('div');
-		$('serverPageBody').appendChild(box);
 		api('GET', 'setups/' + encodeURIComponent(id)).then(function (r) {
 			if (r.status === 200) { $('serverPageTitle').textContent = r.data.name; }
 		}).catch(function () { /* the page is shown without its title */ });
-		// what the page asks of its server goes through this application, as the person signed in
-		var call = function (method, path, body) {
-			return api('POST', 'setups/' + encodeURIComponent(id) + '/web', { method: method, path: path, body: body }).then(function (r) {
-				if (r.status === 200) { return r.data; }
-				throw new Error((r.data && r.data.message) || plain(r.status));
-			});
-		};
-		import(pageFileUrl(id, 'page.js')).then(function (page) {
-			// the person may have gone elsewhere meanwhile
-			if (box.isConnected) { page.mount(box, { call: call }); }
+		// a newer visit, or leaving, makes this one's files of no use
+		var wanted = true;
+		closeServerPage = function () { wanted = false; };
+		function file(name) {
+			return fetch(pageFileUrl(id, name)).then(function (r) { return r.ok ? r.text() : null; });
+		}
+		Promise.all([file('page.js'), file('page.css')]).then(function (files) {
+			if (!wanted) { return; }
+			if (files[0] === null) { throw new Error('no page'); }
+			closeServerPage = frameServerPage(id, files[0], files[1] || '');
 		}).catch(function () { problem('That server\u2019s page could not be opened. The server must be running.'); });
 	}
 

@@ -4,6 +4,9 @@
 
 ### Added (2026-12-23: a server's own page)
 
+- **A server's page runs in a sandboxed frame** and can only have requests passed on to its own server. For those who
+  write one: `mount(element, {call})` is unchanged, `page.js` must be one file, and the page has no network, no browser
+  storage and no way to reach the rest of the application.
 - A request that changes anything is taken only from this application's page: it needs the `X-Admin-Web` header, the
   session's token (`X-Admin-Csrf`) and, when the browser names it, this site's origin. Anything else that calls the API must
   send them too.
