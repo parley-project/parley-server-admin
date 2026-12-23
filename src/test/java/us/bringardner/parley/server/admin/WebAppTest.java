@@ -181,6 +181,49 @@ class WebAppTest {
 	private static final ObjectMapper JSON = new ObjectMapper();
 
 	@Test
+	void aRunningServersPageIsServedAndItsRequestsPassedOn() throws Exception {
+		int port;
+		try (java.net.ServerSocket free = new java.net.ServerSocket(0)) {
+			port = free.getLocalPort();
+		}
+		String settings = "\"settings\":{\"parley.sample.port\":\"" + port + "\",\"parley.sample.dataStore\":\"page\"}";
+		String key = new SampleServer().propertyName("port");
+		settings = settings.replace("parley.sample.port", key)
+				.replace("parley.sample.dataStore", new SampleServer().propertyName("dataStore"));
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"page\"," + settings + "}"));
+		String web = "/api/setups/" + id + "/web";
+
+		assertEquals(404, get(web + "/page.js").statusCode(), "not running");
+		assertEquals(409, send("POST", web, "{\"method\":\"GET\",\"path\":\"/echo\"}").statusCode());
+
+		assertEquals(200, send("POST", "/api/setups/" + id + "/start", "{}").statusCode());
+		try {
+			Response script = get(web + "/page.js");
+			assertEquals(200, script.statusCode(), script.body());
+			assertEquals("export function mount() {}", script.body());
+			assertTrue(script.headers.get("Content-Type").get(0).startsWith("text/javascript"));
+			assertEquals(404, get(web + "/page.css").statusCode());
+			assertEquals(404, get(web + "/other.js").statusCode());
+
+			Response r = send("POST", web, "{\"method\":\"POST\",\"path\":\"/echo\",\"body\":{\"a\":1}}");
+			assertEquals(200, r.statusCode(), r.body());
+			assertEquals(1, JSON.readTree(r.body()).get("body").get("a").asInt());
+			assertEquals(400, send("POST", web, "{\"method\":\"GET\",\"path\":\"/x\"}").statusCode());
+			Response no = send("POST", web, "{\"method\":\"GET\",\"path\":\"/no\"}");
+			assertEquals(409, no.statusCode());
+			assertEquals("not now", JSON.readTree(no.body()).get("message").asText());
+
+			access.signedIn = false;
+			assertEquals(401, get(web + "/page.js").statusCode());
+			assertEquals(401, send("POST", web, "{\"method\":\"GET\",\"path\":\"/echo\"}").statusCode());
+			access.signedIn = true;
+		} finally {
+			access.signedIn = true;
+			send("POST", "/api/setups/" + id + "/stop", "{}");
+		}
+	}
+
+	@Test
 	void aVmNameIsKeptHereAndGivenToTheProcess() throws Exception {
 		String settings = "\"settings\":{\"" + ds() + "\":\"sample\"}";
 		Response bad = send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"one\",\"vm\":\"two words\"," + settings + "}");

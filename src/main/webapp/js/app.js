@@ -54,7 +54,9 @@
 		$('flash').hidden = !text;
 	}
 	function show(name) {
-		['dashboard', 'home', 'wizard', 'setup', 'groupPage', 'globalPage', 'javaPage'].forEach(function (s) { $(s).hidden = s !== name; });
+		['dashboard', 'home', 'wizard', 'setup', 'groupPage', 'globalPage', 'javaPage', 'serverPage'].forEach(function (s) { $(s).hidden = s !== name; });
+		// a server's own page is taken away when it is left
+		if (name !== 'serverPage') { leaveServerPage(); }
 		// the side's link for the page on view
 		var links = document.querySelectorAll('.nav a');
 		for (var i = 0; i < links.length; i++) {
@@ -1267,6 +1269,59 @@
 		}).catch(function (e) { problem('That server could not be read: ' + e.message); });
 	}
 
+	// ---- the page a server supplies for itself (GET api/setups/<id>/web/page.js): nothing here knows what is on it ----
+
+	function pageFileUrl(id, name) {
+		return new URL('api/setups/' + encodeURIComponent(id) + '/web/' + name, document.baseURI).href;
+	}
+
+	// offer the page of a running server that has one
+	function offerPage(id, running) {
+		var box = $('setupPage');
+		box.hidden = true;
+		box.setAttribute('data-id', id);
+		if (!running) { return; }
+		fetch(pageFileUrl(id, 'page.js')).then(function (r) {
+			if (r.status !== 200 || box.getAttribute('data-id') !== id) { return; }
+			$('setupPageLink').href = '#/page/' + encodeURIComponent(id);
+			box.hidden = false;
+		}).catch(function () { /* none is offered */ });
+	}
+
+	function leaveServerPage() {
+		$('serverPageBody').textContent = '';
+		var styles = $('serverPageStyles');
+		if (styles) { styles.remove(); }
+	}
+
+	function serverPage(id) {
+		show('serverPage');
+		leaveServerPage();
+		$('serverPageTitle').textContent = '';
+		$('serverPageBack').href = '#/setup/' + encodeURIComponent(id);
+		var styles = make('link');
+		styles.rel = 'stylesheet';
+		styles.id = 'serverPageStyles';
+		styles.href = pageFileUrl(id, 'page.css');
+		document.head.appendChild(styles);
+		var box = make('div');
+		$('serverPageBody').appendChild(box);
+		api('GET', 'setups/' + encodeURIComponent(id)).then(function (r) {
+			if (r.status === 200) { $('serverPageTitle').textContent = r.data.name; }
+		}).catch(function () { /* the page is shown without its title */ });
+		// what the page asks of its server goes through this application, as the person signed in
+		var call = function (method, path, body) {
+			return api('POST', 'setups/' + encodeURIComponent(id) + '/web', { method: method, path: path, body: body }).then(function (r) {
+				if (r.status === 200) { return r.data; }
+				throw new Error((r.data && r.data.message) || plain(r.status));
+			});
+		};
+		import(pageFileUrl(id, 'page.js')).then(function (page) {
+			// the person may have gone elsewhere meanwhile
+			if (box.isConnected) { page.mount(box, { call: call }); }
+		}).catch(function () { problem('That server\u2019s page could not be opened. The server must be running.'); });
+	}
+
 	// the state of the installed server on view, its ports, and the buttons that fit its state
 	function showState(s) {
 		var st = s.state;
@@ -1274,6 +1329,7 @@
 		var box = $('setupListeners');
 		box.textContent = '';
 		$('setupControls').hidden = !st;
+		offerPage(s.id, !!st && st.state === 'RUNNING');
 		if (!st) {
 			line += ' \u2014 ' + (signedIn ? 'the process that runs the servers does not have it yet; Start or Save sends it.' : 'its state is not known until you sign in to the process that runs the servers.');
 			$('setupState').textContent = line;
@@ -1677,6 +1733,7 @@
 		else if (parts[0] === 'global') { flash(''); globalPage(); }
 		else if (parts[0] === 'java') { flash(''); javaPage(); }
 		else if (parts[0] === 'group' && parts[1]) { flash(''); group(decodeURIComponent(parts[1])); }
+		else if (parts[0] === 'page' && parts[1]) { flash(''); serverPage(decodeURIComponent(parts[1])); }
 		else if (parts[0] === 'setup' && parts[1]) { if (!flashed) { flash(''); } setup(decodeURIComponent(parts[1])); }
 		else { flash(''); home(); }
 		if (told) { flash(told); }

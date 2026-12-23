@@ -2,6 +2,12 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Added (2026-12-23: a server's own page)
+
+- **A running server that supplies a web page (parley-net's `WebInterface`), a DNS server for one, gets an "Open this
+  server's page" button** on its settings page. The files and requests go through the process that runs the servers, as
+  the person signed in; this application knows nothing of what is on the page.
+
 ### Added (2026-12-23: servers in separate Java virtual machines)
 
 - Each server can be given a **VM name**. Servers with the same name run together in one Java virtual machine of their own; a blank name runs the server in the manager's, as before. The name is asked for when a server is installed, can be changed on its page, and is shown in the list of servers and on the dashboard.

@@ -132,11 +132,19 @@
 		<p class="actions"><a class="cancel" href="#/">Back to the list</a></p>
 	</section>
 
+	<!-- the page an installed server supplies for itself -->
+	<section id="serverPage" class="card" hidden>
+		<p class="actions"><a id="serverPageBack" class="cancel" href="#/">Back to the server’s settings</a></p>
+		<h2 id="serverPageTitle"></h2>
+		<div id="serverPageBody"></div>
+	</section>
+
 	<!-- one installed server: its settings, to see and to change -->
 	<section id="setup" class="card" hidden>
 		<h2 id="setupTitle"></h2>
 		<p id="setupState" class="note"></p>
 		<div id="setupListeners"></div>
+		<p id="setupPage" class="actions" hidden><a id="setupPageLink" class="button" href="#/">Open this server’s page</a></p>
 		<p id="setupControls" class="actions" hidden>
 			<button id="start" type="button">Start</button>
 			<button id="stop" type="button">Stop</button>

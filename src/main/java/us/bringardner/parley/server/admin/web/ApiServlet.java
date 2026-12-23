@@ -5,6 +5,7 @@ import java.lang.reflect.UndeclaredThrowableException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -18,6 +19,7 @@ import us.bringardner.parley.net.server.ServerManagerMBean;
 import us.bringardner.parley.net.server.ServerManagerMBean.ProblemInfo;
 import us.bringardner.parley.net.server.ServerManagerMBean.ServerTypeInfo;
 import us.bringardner.parley.net.server.ServerManagerMBean.SetupInfo;
+import us.bringardner.parley.net.server.WebInterface;
 import us.bringardner.parley.server.admin.DataStoreFiles;
 import us.bringardner.parley.server.admin.DeploySettings;
 import us.bringardner.parley.server.admin.Group;
@@ -69,6 +71,10 @@ import us.bringardner.parley.server.admin.SetupStore;
  * <li>{@code PUT global}, body {@code {"settings"}}: every installed server checks what it would get and is sent it; 200, or 422</li>
  * <li>{@code PUT groups/<uuid>}, body {@code {"name","settings"}}: the shared settings are checked by each member's
  * server and sent to it; 200, or 422. Without {@code settings} it only renames.</li>
+ * <li>{@code GET setups/<uuid>/web/<page.js|page.css>}: a file of the page the running server supplies for itself
+ * ({@code WebInterface}), 404 when it is not running or has none</li>
+ * <li>{@code POST setups/<uuid>/web}, body (sent as JSON) {@code {"method","path","body"}}: a request from that page,
+ * answered as the server answers it, or 400 or 409 with {@code {"message"}}</li>
  * </ul>
  * Everything but {@code manager/...} needs a sign in, and answers 401 (sign in) or 503 (the process that checks sign ins can't be
  * reached) with {@code {"message"}} while it can't be used.
@@ -191,6 +197,8 @@ public class ApiServlet extends HttpServlet {
 			} else {
 				send(res, 200, describe(e));
 			}
+		} else if (p.length == 4 && p[0].equals("setups") && p[2].equals("web")) {
+			pageFile(req, res, p[1], p[3]);
 		} else if (p.length == 1 && p[0].equals("setups")) {
 			// what is installed is known without the process; its state only while it can be reached
 			Map<String, SetupInfo> states = states(req);
@@ -260,6 +268,8 @@ public class ApiServlet extends HttpServlet {
 				throw new ManagerException(403, "Only administrators of the primary domain can sign in here");
 			}
 			send(res, 200, Map.of("signedIn", true));
+		} else if (p.length == 3 && p[0].equals("setups") && p[2].equals("web")) {
+			pageRequest(req, res, p[1]);
 		} else if (p.length == 2 && p[0].equals("tls") && p[1].equals("check")) {
 			checkKeyStore(req, res);
 		} else if (p.length == 2 && p[0].equals("manager") && p[1].equals("start")) {
@@ -1245,6 +1255,57 @@ public class ApiServlet extends HttpServlet {
 	private static String[] path(HttpServletRequest req) {
 		String path = req.getPathInfo() == null ? "" : req.getPathInfo();
 		return path.replaceAll("^/+|/+$", "").isEmpty() ? new String[0] : path.replaceAll("^/+|/+$", "").split("/");
+	}
+
+	/** A file of the page a running server supplies for itself */
+	private void pageFile(HttpServletRequest req, HttpServletResponse res, String id, String name)
+			throws IOException, ManagerException {
+		boolean script = WebInterface.SCRIPT.equals(name);
+		byte[] file = null;
+		if ((script || WebInterface.STYLES.equals(name)) && store().get(id) != null) {
+			try {
+				file = manager(req).webResource(id, name);
+			} catch (IllegalArgumentException e) {
+				// the process does not have it yet
+			}
+		}
+		if (file == null) {
+			res.sendError(404);
+			return;
+		}
+		res.setContentType(script ? "text/javascript" : "text/css");
+		res.setCharacterEncoding("UTF-8");
+		res.setHeader("Cache-Control", "no-store");
+		res.setHeader("X-Content-Type-Options", "nosniff");
+		res.getOutputStream().write(file);
+	}
+
+	/** A request from a server's page, passed on to the server */
+	private void pageRequest(HttpServletRequest req, HttpServletResponse res, String id) throws IOException, ManagerException {
+		// a page of another site can't send this type without asking first, so it can't act as the person signed in
+		String type = req.getContentType();
+		if (type == null || !type.toLowerCase(Locale.ROOT).startsWith("application/json")) {
+			send(res, 415, Map.of("message", "Send the request as JSON"));
+			return;
+		}
+		if (store().get(id) == null) {
+			res.sendError(404);
+			return;
+		}
+		Map<String, Object> body = body(req);
+		Object inner = body.get("body");
+		try {
+			String answer = manager(req).webCall(id, text(body.get("method")), text(body.get("path")),
+					inner == null ? null : JSON.writeValueAsString(inner));
+			res.setContentType("application/json");
+			res.setCharacterEncoding("UTF-8");
+			res.setHeader("Cache-Control", "no-store");
+			res.getWriter().write(answer);
+		} catch (IllegalArgumentException e) {
+			send(res, 400, Map.of("message", String.valueOf(e.getMessage())));
+		} catch (IllegalStateException e) {
+			send(res, 409, Map.of("message", String.valueOf(e.getMessage())));
+		}
 	}
 
 	@SuppressWarnings("unchecked")
