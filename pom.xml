@@ -75,6 +75,16 @@
 			<version>${jackson.version}</version>
 		</dependency>
 
+		<!-- Pseudo terminals. The application starts the process that runs the servers from the jars it carries, and an SSH
+		     server whose shell is an operating system command needs this for interactive logins (parley-ssh leaves it
+		     optional) -->
+		<dependency>
+			<groupId>org.jetbrains.pty4j</groupId>
+			<artifactId>pty4j</artifactId>
+			<version>0.14.0</version>
+			<scope>runtime</scope>
+		</dependency>
+
 		<!-- Provided by the servlet container (Tomcat 10.1 or later) -->
 		<dependency>
 			<groupId>jakarta.servlet</groupId>

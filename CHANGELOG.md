@@ -2,6 +2,11 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Added (2026-12-23: pseudo terminals for SSH shells)
+
+- The war carries **pty4j**, so an SSH server started by the application can give an interactive login to an operating
+  system shell (its **Shell command** setting). A manager process started some other way needs pty4j on its own class path.
+
 ### Added (2026-12-22: a dashboard)
 
 - A **Dashboard** page, the first link at the side and the page the application opens on. It has a box for each group and one for each server in no group, with each server's state, ports and connections.
