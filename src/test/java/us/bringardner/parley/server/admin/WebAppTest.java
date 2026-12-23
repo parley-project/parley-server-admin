@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.Socket;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -101,10 +102,29 @@ class WebAppTest {
 		}
 	}
 
+	/** the session cookie and token, as a browser and the page keep them */
+	private String cookie;
+	private String csrf;
+
+	private void keep(HttpURLConnection c) {
+		String set = c.getHeaderField("Set-Cookie");
+		if (set != null && set.startsWith("JSESSIONID=")) {
+			cookie = set.substring(0, set.indexOf(';'));
+		}
+		String token = c.getHeaderField("X-Admin-Csrf");
+		if (token != null) {
+			csrf = token;
+		}
+	}
+
 	private Response get(String path) throws Exception {
 		HttpURLConnection c = (HttpURLConnection) new URL("http://localhost:" + server.getPort() + PATH + path).openConnection();
 		try {
+			if (cookie != null) {
+				c.setRequestProperty("Cookie", cookie);
+			}
 			int status = c.getResponseCode();
+			keep(c);
 			try (InputStream in = status < 400 ? c.getInputStream() : c.getErrorStream()) {
 				String body = in == null ? "" : new String(in.readAllBytes(), StandardCharsets.UTF_8);
 				return new Response(status, body, c.getHeaderFields());
@@ -132,21 +152,70 @@ class WebAppTest {
 	}
 
 	private Response send(String method, String path, String json) throws Exception {
+		if (csrf == null) {
+			get("/api/groups");
+		}
 		HttpURLConnection c = (HttpURLConnection) new URL("http://localhost:" + server.getPort() + PATH + path).openConnection();
 		try {
 			c.setRequestMethod(method);
 			c.setDoOutput(true);
 			c.setRequestProperty("Content-Type", "application/json");
+			c.setRequestProperty("X-Admin-Web", "1");
+			if (csrf != null) {
+				c.setRequestProperty("X-Admin-Csrf", csrf);
+			}
+			if (cookie != null) {
+				c.setRequestProperty("Cookie", cookie);
+			}
 			try (java.io.OutputStream out = c.getOutputStream()) {
 				out.write(json.getBytes(StandardCharsets.UTF_8));
 			}
 			int status = c.getResponseCode();
+			keep(c);
 			try (InputStream in = status < 400 ? c.getInputStream() : c.getErrorStream()) {
 				String body = in == null ? "" : new String(in.readAllBytes(), StandardCharsets.UTF_8);
 				return new Response(status, body, c.getHeaderFields());
 			}
 		} finally {
 			c.disconnect();
+		}
+	}
+
+	/** A change is taken only from this application's page, with the session's token */
+	@Test
+	void aForgedChangeIsRefused() throws Exception {
+		get("/api/groups");
+		String body = "{\"name\":\"Forged\"}";
+		String origin = "http://localhost:" + server.getPort();
+		assertEquals(403, post(body, null, csrf, null), "no header, as another site's form");
+		assertEquals(403, post(body, "1", null, null), "no token");
+		assertEquals(403, post(body, "1", "wrong", null), "another token");
+		assertEquals(403, post(body, "1", csrf, "http://evil.example"), "another site");
+		assertEquals(0, JSON.readTree(get("/api/groups").body()).get("groups").size(), get("/api/groups").body());
+		assertEquals(201, post(body, "1", csrf, origin), "this page");
+	}
+
+	/** a POST of a group with these headers, written by hand: HttpURLConnection won't send an Origin */
+	private int post(String body, String web, String token, String origin) throws Exception {
+		byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+		StringBuilder head = new StringBuilder("POST " + PATH + "/api/groups HTTP/1.1\r\n")
+				.append("Host: localhost:" + server.getPort() + "\r\nConnection: close\r\nContent-Type: text/plain\r\n")
+				.append("Content-Length: " + bytes.length + "\r\nCookie: " + cookie + "\r\n");
+		if (web != null) {
+			head.append("X-Admin-Web: " + web + "\r\n");
+		}
+		if (token != null) {
+			head.append("X-Admin-Csrf: " + token + "\r\n");
+		}
+		if (origin != null) {
+			head.append("Origin: " + origin + "\r\n");
+		}
+		try (Socket socket = new Socket("localhost", server.getPort())) {
+			socket.setSoTimeout(30_000);
+			socket.getOutputStream().write(head.append("\r\n").toString().getBytes(StandardCharsets.US_ASCII));
+			socket.getOutputStream().write(bytes);
+			String answer = new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+			return Integer.parseInt(answer.split(" ", 3)[1]);
 		}
 	}
 
@@ -510,6 +579,7 @@ class WebAppTest {
 		assertFalse(all.get(0).has("base"), "the page doesn't need to know where it is on the disk");
 		assertTrue(new java.io.File(base.toFile(), "deployed-store/servers").isDirectory(), "the folder is made when it isn't there");
 		// the viewer's own API is there, and refuses a request that has no sign-in session
+		cookie = null;
 		assertEquals(401, get("/files/api/session").statusCode);
 	}
 

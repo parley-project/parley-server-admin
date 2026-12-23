@@ -4,6 +4,9 @@
 
 ### Added (2026-12-23: a server's own page)
 
+- A request that changes anything is taken only from this application's page: it needs the `X-Admin-Web` header, the
+  session's token (`X-Admin-Csrf`) and, when the browser names it, this site's origin. Anything else that calls the API must
+  send them too.
 - **A running server that supplies a web page (parley-net's `WebInterface`), a DNS server for one, gets an "Open this
   server's page" button** on its settings page. The files and requests go through the process that runs the servers, as
   the person signed in; this application knows nothing of what is on the page.

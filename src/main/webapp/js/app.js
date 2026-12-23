@@ -29,13 +29,18 @@
 		return 'That could not be done.';
 	}
 
+	// the session's token, given with every answer to a signed in person and sent back with every change
+	var csrf = '';
+
 	function api(method, path, body) {
-		var options = { method: method, headers: { 'Accept': 'application/json' } };
+		var options = { method: method, headers: { 'Accept': 'application/json', 'X-Admin-Web': '1' } };
+		if (csrf) { options.headers['X-Admin-Csrf'] = csrf; }
 		if (body !== undefined) {
 			options.headers['Content-Type'] = 'application/json';
 			options.body = JSON.stringify(body);
 		}
 		return fetch('api/' + path, options).then(function (r) {
+			csrf = r.headers.get('X-Admin-Csrf') || csrf;
 			return r.text().then(function (text) {
 				var data = null;
 				try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }

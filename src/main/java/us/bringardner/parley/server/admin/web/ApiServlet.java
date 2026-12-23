@@ -1,5 +1,8 @@
 package us.bringardner.parley.server.admin.web;
 
+import us.bringardner.parley.files.viewer.web.ViewerSettings;
+import java.security.MessageDigest;
+import java.nio.charset.StandardCharsets;
 import java.io.IOException;
 import java.lang.reflect.UndeclaredThrowableException;
 import java.util.ArrayList;
@@ -84,6 +87,11 @@ public class ApiServlet extends HttpServlet {
 	private static final long serialVersionUID = 1L;
 	private static final ObjectMapper JSON = new ObjectMapper();
 
+	/** Sent with every request that changes something: another site's form can't add a header */
+	static final String HEADER_WEB = "X-Admin-Web";
+	/** The session's token: given with every answer to a signed in person, sent back with every change */
+	static final String HEADER_CSRF = "X-Admin-Csrf";
+
 	@Override
 	protected void service(HttpServletRequest req, HttpServletResponse res) throws ServletException, IOException {
 		try {
@@ -93,10 +101,24 @@ public class ApiServlet extends HttpServlet {
 				send(res, 409, Map.of("message", deployed.missingMessage(), "notSetUp", true));
 				return;
 			}
+			boolean change = !List.of("GET", "HEAD", "OPTIONS").contains(req.getMethod());
+			if (change && !isFromThisPage(req)) {
+				send(res, 403, Map.of("message", "Not from this application's page"));
+				return;
+			}
 			if (!isSignInCall(req)) {
 				// everything else, what is installed and the groups included, is for people who have signed in:
 				// 401 when this session has not, 503 when the process that checks sign ins can't be reached
 				manager(req);
+			}
+			// signing in and starting the process come before there is a token
+			if (!isBeforeSignIn(req) && (!isSignInCall(req) || change && isSignedIn(req))) {
+				String token = AdminFiles.csrfToken(req.getSession(true));
+				if (change && !isToken(token, req.getHeader(HEADER_CSRF))) {
+					send(res, 403, Map.of("message", "The page\u2019s token is wrong: load the page again"));
+					return;
+				}
+				res.setHeader(HEADER_CSRF, token);
 			}
 			super.service(req, res);
 		} catch (ManagerException e) {
@@ -111,6 +133,55 @@ public class ApiServlet extends HttpServlet {
 			} else {
 				throw e;
 			}
+		}
+	}
+
+	/**
+	 * Did this application's own page send this? It adds a header, and a browser names the site of the page that sends a
+	 * change. A site behind a proxy that changes the host names its origin in the setting parley.files.web.origins, as for
+	 * the file browser.
+	 */
+	private boolean isFromThisPage(HttpServletRequest req) {
+		if (!"1".equals(req.getHeader(HEADER_WEB))) {
+			return false;
+		}
+		String origin = req.getHeader("Origin");
+		if (origin == null || origin.equals("null")) {
+			return true;
+		}
+		String host = req.getHeader("Host");
+		if (host != null && (origin.equalsIgnoreCase("http://" + host) || origin.equalsIgnoreCase("https://" + host))) {
+			return true;
+		}
+		String base = req.getScheme() + "://" + req.getServerName();
+		int port = req.getServerPort();
+		boolean standard = req.isSecure() ? port == 443 : port == 80;
+		if (origin.equalsIgnoreCase(standard || port <= 0 ? base : base + ":" + port)) {
+			return true;
+		}
+		for (String o : ViewerSettings.fromContext(getServletContext()).getOrigins().split(",")) {
+			if (!o.trim().isEmpty() && o.trim().equalsIgnoreCase(origin)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean isToken(String token, String sent) {
+		return sent != null && MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8), sent.getBytes(StandardCharsets.UTF_8));
+	}
+
+	private static boolean isBeforeSignIn(HttpServletRequest req) {
+		String[] p = path(req);
+		return p.length == 2 && p[0].equals("manager") && (p[1].equals("signin") || p[1].equals("start"));
+	}
+
+	private boolean isSignedIn(HttpServletRequest req) {
+		try {
+			manager(req);
+			return true;
+		} catch (ManagerException e) {
+			return false;
 		}
 	}
 

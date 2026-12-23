@@ -71,17 +71,7 @@ public final class AdminFiles implements FilesHost {
 		} catch (ManagerException e) {
 			return null;
 		}
-		String token;
-		synchronized (session) {
-			Object held = session.getAttribute(CSRF);
-			if (held == null) {
-				byte[] bytes = new byte[24];
-				RANDOM.nextBytes(bytes);
-				held = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-				session.setAttribute(CSRF, held);
-			}
-			token = held.toString();
-		}
+		String token = csrfToken(session);
 		Object java = session.getAttribute(FIND_JAVA);
 		List<FileRoot> roots = java instanceof String[] ? javaRoots(List.of((String[]) java)) : roots();
 		return new FilesAccess() {
@@ -100,6 +90,20 @@ public final class AdminFiles implements FilesHost {
 				return roots;
 			}
 		};
+	}
+
+	/** The session's CSRF token, made when first asked for: the same one for this application's API and the file browser */
+	static String csrfToken(HttpSession session) {
+		synchronized (session) {
+			Object held = session.getAttribute(CSRF);
+			if (held == null) {
+				byte[] bytes = new byte[24];
+				RANDOM.nextBytes(bytes);
+				held = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+				session.setAttribute(CSRF, held);
+			}
+			return held.toString();
+		}
 	}
 
 	/** @param folders the folders Java may be chosen from, or null to show the data store's files */
