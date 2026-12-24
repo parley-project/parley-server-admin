@@ -32,9 +32,8 @@
 	function open(message) {
 		theme(message.theme);
 		style(message.look);
-		// the card the application shows the page in is its own: here there is only its inside
-		style('html, body { background: transparent !important; min-height: 0; margin: 0; } '
-			+ 'body.card { border: 0; padding: 2px; border-radius: 0; overflow: auto; }');
+		// the application's background shows through: the frame has none of its own
+		style('html, body { background: transparent !important; min-height: 0; margin: 0; } body { padding: 2px; overflow: auto; }');
 		style(message.styles);
 		var box = document.createElement('div');
 		document.body.appendChild(box);

@@ -1361,7 +1361,7 @@
 			if (loads > 1) { close(); frame.remove(); problem('That server\u2019s page was closed: it tried to leave its frame\u2019s document.'); }
 		});
 		frame.srcdoc = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + policy + '">'
-			+ '</head><body class="card"><script src="' + runner + '"><\/script></body></html>';
+			+ '</head><body><script src="' + runner + '"><\/script></body></html>';
 		$('serverPageBody').appendChild(frame);
 		return close;
 	}

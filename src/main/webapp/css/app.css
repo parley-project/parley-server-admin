@@ -374,4 +374,5 @@ pre.command { white-space: pre-wrap; word-break: break-all; font-size: 0.85em; m
 .javaBox select { max-width: 100%; margin-bottom: 6px; }
 
 /* a server's own page, in its sandboxed frame: it scrolls inside, so that its dialogs are in view */
+#serverPage h2 { margin: 0 0 10px; }
 iframe.server-page { display: block; width: 100%; height: calc(100vh - 290px); min-height: 420px; border: 0; }
