@@ -328,7 +328,7 @@ table.list { width: 100%; border-collapse: collapse; background: var(--field); c
 .setting .req { color: var(--bad); margin-left: 4px; }
 .setting .help { margin: 3px 0 0; color: var(--muted); font-size: 12.5px; }
 .setting input.bad, .setting select.bad { border-color: var(--bad); }
-.advancedToggle { margin: 14px 0; }
+.advancedToggle { display: block; margin: 8px 0 14px; }
 .summary dt { font-weight: 600; margin-top: 8px; }
 .summary dd { margin: 2px 0 0; }
 .card h3 { margin: 16px 0 6px; font-size: 14px; }

@@ -417,8 +417,6 @@
 		var inherited = opts.inherited || {};
 		var root = make('div', null, 'settingsForm');
 		var fields = {};
-		// what the advanced settings check box shows and hides
-		var advancedParts = [];
 
 		function widthOf(type) {
 			if (type === 'whole_number' || type === 'time_span' || type === 'true_false' || type === 'choice') { return 'short'; }
@@ -597,10 +595,23 @@
 			return box;
 		}
 
-		function advancedPart() {
+		// a check box and the advanced settings it shows and hides; ticked to begin with when one of them has been set
+		function addAdvanced(parent, list) {
+			var toggle = make('label', null, 'advancedToggle');
+			var box = make('input');
+			box.type = 'checkbox';
+			toggle.appendChild(box);
+			toggle.appendChild(document.createTextNode(' Show the advanced settings (' + list.length + ')'));
 			var part = make('div', null, 'advancedPart');
-			advancedParts.push(part);
-			return part;
+			list.forEach(function (s) { part.appendChild(field(s)); });
+			box.checked = list.some(function (s) {
+				return (values[s.key] !== undefined && values[s.key] !== s['default']) || inherited[s.key] !== undefined;
+			});
+			part.hidden = !box.checked;
+			part.toggle = box;
+			box.addEventListener('change', function () { part.hidden = !box.checked; });
+			parent.appendChild(toggle);
+			parent.appendChild(part);
 		}
 
 		// settings that say they belong to a group are shown under its heading, the groups in the order they first appear;
@@ -621,44 +632,15 @@
 				var usual = members.filter(function (s) { return !s.advanced; });
 				var more = members.filter(function (s) { return s.advanced; });
 				usual.forEach(function (s) { into.appendChild(field(s)); });
-				if (more.length) {
-					// a box with nothing but advanced settings is hidden as a whole
-					var rest = usual.length || name === '' ? advancedPart() : into;
-					more.forEach(function (s) { rest.appendChild(field(s)); });
-					if (rest !== into) { into.appendChild(rest); }
-				}
+				if (more.length) { addAdvanced(into, more); }
 				if (name === 'TLS' && members.some(function (s) { return endsWith(s.key, 'keyStoreName'); })) {
 					into.appendChild(keyStoreCheck());
 				}
-				if (into !== parent) {
-					if (more.length && !usual.length) {
-						var whole = advancedPart();
-						whole.appendChild(into);
-						into = whole;
-					}
-					parent.appendChild(into);
-				}
+				if (into !== parent) { parent.appendChild(into); }
 			});
 		}
-		if (advanced.length) {
-			var toggle = make('label', null, 'advancedToggle');
-			var box = make('input');
-			box.type = 'checkbox';
-			toggle.appendChild(box);
-			toggle.appendChild(document.createTextNode(' Show the advanced settings (' + advanced.length + '). The defaults suit nearly everyone.'));
-			root.appendChild(toggle);
-		}
-		// the boxes with usual settings come first, so ticking the check box doesn't move them
+		// the boxes with usual settings come first
 		addAll(root, basic.concat(advanced));
-		if (advanced.length) {
-			var changed = advanced.some(function (s) {
-				return (values[s.key] !== undefined && values[s.key] !== s['default']) || inherited[s.key] !== undefined;
-			});
-			box.checked = changed;
-			var show = function () { advancedParts.forEach(function (p) { p.hidden = !box.checked; }); };
-			show();
-			box.addEventListener('change', show);
-		}
 		if (!settings.length) { root.appendChild(make('p', 'This server has no settings.', 'note')); }
 
 		return {
@@ -698,7 +680,11 @@
 					f.bad.textContent = p.message;
 					f.bad.hidden = false;
 					f.input.classList.add('bad');
-					if (f.input.closest('div[hidden]')) { f.input.closest('div[hidden]').hidden = false; }
+					var part = f.input.closest('.advancedPart');
+					if (part) {
+						part.hidden = false;
+						part.toggle.checked = true;
+					}
 					// a closed box with something wrong in it is opened
 					if (f.input.closest('details')) { f.input.closest('details').open = true; }
 					if (!first) { first = f.input; }
