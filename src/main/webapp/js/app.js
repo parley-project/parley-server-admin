@@ -909,7 +909,13 @@
 		var link = make('a', title);
 		link.href = href;
 		head.appendChild(link);
-		box.appendChild(head);
+		// the server's settings, or for a group the ones its servers share
+		var settings = make('a', 'Settings', 'btn');
+		settings.href = href;
+		var top = make('div', null, 'boxHead');
+		top.appendChild(head);
+		top.appendChild(settings);
+		box.appendChild(top);
 		box.appendChild(make('p', isGroup ? 'Group, ' + plural(members.length, 'server') : about, 'about'));
 		if (!members.length) { box.appendChild(make('p', 'No server is in this group.', 'note')); }
 		var list = make('ul');
@@ -946,10 +952,6 @@
 		button('Restart', 'restart');
 		if (members.some(FITS.on)) { button('Turn on', 'on'); }
 		if (!members.length || members.some(FITS.off)) { button('Turn off', 'off'); }
-		// the server's settings, or for a group the ones its servers share
-		var settings = make('a', 'Settings', 'btn');
-		settings.href = href;
-		actions.appendChild(settings);
 		box.appendChild(actions);
 		return box;
 	}
