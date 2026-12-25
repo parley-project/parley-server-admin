@@ -2,6 +2,7 @@ package us.bringardner.parley.server.admin;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -247,6 +248,36 @@ class WebAppTest {
 				send("POST", "/api/setups/" + consumer + "/stop", "");
 			}
 		} finally {
+			send("POST", "/api/setups/" + producer + "/stop", "");
+		}
+	}
+
+	/** Until its producer sees that it is done, an added request says to whom it was given and when */
+	@Test
+	void anAddedRequestSaysSoUntilItsProducerSeesIt() throws Exception {
+		RequestServers.CONSUMED.clear();
+		RequestServers.notSeen = true;
+		String producer = running("Producer", "mail");
+		String twin = running("Producer", "mail2");
+		String consumer = running("Consumer", "dns");
+		try {
+			assertFalse(requests().get("requests").get(0).has("added"));
+			long before = System.currentTimeMillis();
+			assertEquals(200, send("POST", "/api/requests/add",
+					"{\"from\":\"" + producer + "\",\"id\":\"record 1\"}").statusCode());
+			JsonNode added = requests().get("requests").get(0).get("added");
+			assertEquals("dns", added.get("to").asText());
+			assertTrue(added.get("at").asLong() >= before);
+			assertFalse(requests().get("requests").get(1).has("added"), "only the one that was added");
+			// the servers that hand over the same request were all answered
+			send("POST", "/api/setups/" + producer + "/stop", "");
+			assertEquals("dns", requests().get("requests").get(0).get("added").get("to").asText());
+			RequestServers.notSeen = false;
+			assertEquals(1, requests().get("requests").size(), "seen: it is gone");
+		} finally {
+			RequestServers.notSeen = false;
+			send("POST", "/api/setups/" + consumer + "/stop", "");
+			send("POST", "/api/setups/" + twin + "/stop", "");
 			send("POST", "/api/setups/" + producer + "/stop", "");
 		}
 	}

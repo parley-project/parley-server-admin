@@ -66,7 +66,7 @@ import us.bringardner.parley.server.admin.SetupStore;
  * {@code {"message"}}</li>
  * <li>{@code GET requests}: the admin requests of the running servers, {@code {"requests":[{"from","fromName","id",
  * "label","summary","details","consumers":[{"id","name"}]}],"hidden":[...the same]}}; the consumers are the running
- * servers that consume the label</li>
+ * servers that consume the label; one that was added also has {@code "added":{"to","at"}}</li>
  * <li>{@code POST requests/add}, body {@code {"from","id","consumer"}}: gives the request to a consumer (the only one,
  * when none is named); 200, or 409 with {@code {"message"}}</li>
  * <li>{@code POST requests/<hide|unhide>}, body {@code {"from","id"}}: 200</li>
@@ -856,6 +856,10 @@ public class ApiServlet extends HttpServlet {
 				out.put("summary", r.getSummary());
 				out.put("details", r.getDetails());
 				out.put("consumers", consumers);
+				SetupStore.Added added = store().added(s.getId(), r.getId());
+				if (added != null && added.gave(r.getDetails())) {
+					out.put("added", Map.of("to", added.getTo(), "at", added.getAt()));
+				}
 				found.put(same, out);
 				if (store().isHidden(s.getId(), r.getId())) {
 					putAway.add(out);
@@ -871,9 +875,15 @@ public class ApiServlet extends HttpServlet {
 	/** hide or show a request, for every server that hands over the same one */
 	private void hide(ServerManagerMBean m, String from, String id, boolean hide) {
 		store().setHidden(from, id, hide);
+		sameRequests(m, from, id).forEach((server, request) -> store().setHidden(server, request, hide));
+	}
+
+	/** @return the id each running server gives to the request that is {@code from}'s {@code id}, by server */
+	private Map<String, String> sameRequests(ServerManagerMBean m, String from, String id) {
+		Map<String, String> ret = new LinkedHashMap<>();
 		Map<String, Setup> running = running(m);
 		if (!running.containsKey(from)) {
-			return;
+			return ret;
 		}
 		for (AdminRequest r : produced(m, from)) {
 			if (!r.getId().equals(id)) {
@@ -883,11 +893,12 @@ public class ApiServlet extends HttpServlet {
 				for (AdminRequest o : produced(m, other)) {
 					if (o.getLabel().equals(r.getLabel()) && o.getSummary().equals(r.getSummary())
 							&& o.getDetails().equals(r.getDetails())) {
-						store().setHidden(other, o.getId(), hide);
+						ret.put(other, o.getId());
 					}
 				}
 			}
 		}
+		return ret;
 	}
 
 	/** give one request to one consumer: the producer is asked for it again, so the page passes no details */
@@ -933,7 +944,10 @@ public class ApiServlet extends HttpServlet {
 			send(res, 409, Map.of("message", running.get(chosen).getName() + ": " + e.getMessage()));
 			return;
 		}
-		send(res, 200, Map.of("consumer", running.get(chosen).getName()));
+		String to = running.get(chosen).getName();
+		String given = request.getDetails();
+		sameRequests(m, from, id).forEach((server, one) -> store().setAdded(server, one, to, given));
+		send(res, 200, Map.of("consumer", to));
 	}
 
 	// ---------------------------------------------------------------- the pages' data

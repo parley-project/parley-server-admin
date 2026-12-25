@@ -925,6 +925,10 @@
 			box.appendChild(make('p', 'No running server can do this. Do it yourself with these details:', 'note'));
 			box.appendChild(make('pre', q.details));
 		}
+		if (q.added) {
+			box.appendChild(make('p', 'Added to ' + q.added.to + ' ' + when(q.added.at) + '. Waiting for ' + q.fromName
+				+ ' to see that it is done. That can take a while.', 'note added'));
+		}
 		if (able.length) {
 			var choice = null;
 			if (able.length > 1) {
@@ -937,7 +941,7 @@
 				});
 				actions.appendChild(choice);
 			}
-			button('Add', function () { sendRequest('add', q, choice ? choice.value : able[0].id); });
+			button(q.added ? 'Add again' : 'Add', function () { sendRequest('add', q, choice ? choice.value : able[0].id); });
 		} else if (q.details && navigator.clipboard) {
 			button('Copy details', function () {
 				navigator.clipboard.writeText(q.details).then(function () { flash('Copied.'); dashboardShown = ''; loadDashboard(); });
@@ -946,6 +950,14 @@
 		button(hidden ? 'Show again' : 'Hide', function () { sendRequest(hidden ? 'unhide' : 'hide', q); });
 		box.appendChild(actions);
 		return box;
+	}
+
+	/** "at 12:45 PM", with the date when it was not today */
+	function when(millis) {
+		var d = new Date(millis);
+		var time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+		return d.toDateString() === new Date().toDateString() ? 'at ' + time
+			: 'on ' + d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' at ' + time;
 	}
 
 	function sendRequest(what, q, consumer) {
@@ -958,7 +970,7 @@
 			if (r.status !== 200) {
 				problem(d.message || plain(r.status));
 			} else if (what === 'add') {
-				flash('Sent to ' + d.consumer + '. It stays listed until ' + q.fromName + ' sees that it is done.');
+				flash('Sent to ' + d.consumer + '.');
 			}
 			dashboardShown = '';
 			return loadDashboard();

@@ -14,6 +14,9 @@ final class RequestServers {
 	/** what the consumers were given; a test clears it */
 	static final List<String> CONSUMED = new CopyOnWriteArrayList<>();
 
+	/** true: the producer has not yet seen that what was consumed is done; a test clears it */
+	static volatile boolean notSeen;
+
 	private RequestServers() {
 	}
 
@@ -24,7 +27,7 @@ final class RequestServers {
 			AdminRequest note = new AdminRequest("by hand", "test.fingerprint", "Register this fingerprint",
 					"fingerprint=ABC123");
 			AdminRequest record = new AdminRequest("record 1", "test.record", "Publish the mail key", "mx1._domainkey TXT x");
-			return () -> CONSUMED.isEmpty() ? List.of(record, note) : List.of(note);
+			return () -> CONSUMED.isEmpty() || notSeen ? List.of(record, note) : List.of(note);
 		}
 	}
 

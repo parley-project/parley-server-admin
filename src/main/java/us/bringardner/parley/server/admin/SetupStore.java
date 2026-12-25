@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.URLDecoder;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -40,6 +41,44 @@ public class SetupStore {
 
 	/** The name of the file that lists the admin requests a person has hidden, one line {@code uuid,request id} for each */
 	public static final String HIDDEN = "hidden-requests.txt";
+
+	/**
+	 * The name of the file that lists the admin requests a person has added, one line
+	 * {@code uuid,request id,when,consumer,details check} for each
+	 */
+	public static final String ADDED = "added-requests.txt";
+
+	/** An admin request a person has given to a consumer: to whom, when, and a check of the details given */
+	public static final class Added {
+		private final String to;
+		private final long at;
+		private final String check;
+
+		private Added(String to, long at, String check) {
+			this.to = to;
+			this.at = at;
+			this.check = check;
+		}
+
+		/** @return the name of the server it was given to */
+		public String getTo() {
+			return to;
+		}
+
+		/** @return when, in milliseconds since 1970 */
+		public long getAt() {
+			return at;
+		}
+
+		/** @return true if these are the details that were given; a request that changed has not been added */
+		public boolean gave(String details) {
+			return check.equals(check(details));
+		}
+
+		private static String check(String details) {
+			return Integer.toHexString(details.hashCode());
+		}
+	}
 
 	private final FileSource folder;
 
@@ -177,7 +216,7 @@ public class SetupStore {
 					index.remove(i);
 					writeIndex(index);
 					removeValues(setupFile(kind, id));
-					forgetHidden(id);
+					forgetRequests(id);
 					return true;
 				}
 			}
@@ -274,21 +313,59 @@ public class SetupStore {
 		}
 	}
 
+	/** @return what was done with an admin request, or null if it was never added */
+	public synchronized Added added(String setup, String request) {
+		String start = hiddenLine(setup, request) + ",";
+		try {
+			for (String line : readLines(ADDED)) {
+				if (line.startsWith(start)) {
+					String[] p = line.split(",", -1);
+					return new Added(URLDecoder.decode(p[3], StandardCharsets.UTF_8), Long.parseLong(p[2]), p[4]);
+				}
+			}
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+		return null;
+	}
+
+	/** Remember that an admin request was given to a consumer now. */
+	public synchronized void setAdded(String setup, String request, String consumer, String details) {
+		String start = hiddenLine(setup, request) + ",";
+		try {
+			List<String> lines = readLines(ADDED);
+			lines.removeIf(l -> l.startsWith(start));
+			lines.add(start + System.currentTimeMillis() + "," + URLEncoder.encode(consumer, StandardCharsets.UTF_8) + ","
+					+ Added.check(details));
+			writeLines(ADDED, "# uuid,request id,when,consumer,details check", lines);
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
 	private static String hiddenLine(String setup, String request) {
 		return setup + "," + URLEncoder.encode(request, StandardCharsets.UTF_8);
 	}
 
-	/** what was hidden for a server that is gone */
-	private void forgetHidden(String setup) throws IOException {
-		List<String> lines = readHidden();
+	/** what was hidden or added for a server that is gone */
+	private void forgetRequests(String setup) throws IOException {
+		List<String> lines = readLines(HIDDEN);
 		if (lines.removeIf(l -> l.startsWith(setup + ","))) {
 			writeHidden(lines);
+		}
+		lines = readLines(ADDED);
+		if (lines.removeIf(l -> l.startsWith(setup + ","))) {
+			writeLines(ADDED, "# uuid,request id,when,consumer,details check", lines);
 		}
 	}
 
 	private List<String> readHidden() throws IOException {
+		return readLines(HIDDEN);
+	}
+
+	private List<String> readLines(String name) throws IOException {
 		List<String> ret = new ArrayList<>();
-		FileSource file = folder.getChild(HIDDEN);
+		FileSource file = folder.getChild(name);
 		if (file.exists()) {
 			try (InputStream in = file.getInputStream()) {
 				for (String line : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\n")) {
@@ -302,11 +379,15 @@ public class SetupStore {
 	}
 
 	private void writeHidden(List<String> lines) throws IOException {
-		StringBuilder buf = new StringBuilder("# uuid,request id\n");
+		writeLines(HIDDEN, "# uuid,request id", lines);
+	}
+
+	private void writeLines(String name, String heading, List<String> lines) throws IOException {
+		StringBuilder buf = new StringBuilder(heading).append('\n');
 		for (String line : lines) {
 			buf.append(line).append('\n');
 		}
-		replace(folder.getChild(HIDDEN), buf.toString().getBytes(StandardCharsets.UTF_8));
+		replace(folder.getChild(name), buf.toString().getBytes(StandardCharsets.UTF_8));
 	}
 
 	/** @return the global settings, by bare key; empty when none was given */
