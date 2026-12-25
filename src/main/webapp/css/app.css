@@ -367,6 +367,18 @@ table.list { width: 100%; border-collapse: collapse; background: var(--field); c
 .box .err { color: var(--bad); background: var(--field); border-radius: 6px; padding: 4px 8px; font-size: 12.5px; word-break: break-word; }
 .box .actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
+/* admin requests, above the boxes */
+#adminRequests { margin: 0 0 16px; }
+#adminRequests h3 { font-size: 15px; margin: 0 0 8px; }
+.requests { display: flex; flex-direction: column; gap: 8px; }
+#adminRequests > .actions { margin: 8px 0; }
+.request { border: 1px solid var(--accent); border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.request p { margin: 0; }
+.request .summary { font-weight: 600; word-break: break-word; }
+.request .facts { font-size: 12px; color: var(--muted); }
+.request pre { background: var(--field); border-radius: 6px; padding: 6px 8px; margin: 4px 0; white-space: pre-wrap; word-break: break-all; font-size: 12.5px; }
+.request .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
 /* the Java page: one box for the shared settings and one for each VM name */
 .javaBox h3 { margin: 10px 0 6px; }
 .javaBox .groupRow input { flex: 1; min-width: 0; }

@@ -58,7 +58,9 @@ class WebAppTest {
 		}
 		manager = new ServerManager(base.getChild("deployed-store").getChild("manager-" + System.nanoTime()), List.of(
 				new ServerManager.ServerType("SampleServer", "SampleServer", "", SampleServer::new),
-				new ServerManager.ServerType("IrcServer", "IrcServer", "", IrcServer::new)));
+				new ServerManager.ServerType("IrcServer", "IrcServer", "", IrcServer::new),
+				new ServerManager.ServerType("Producer", "Producer", "", RequestServers.Producer::new),
+				new ServerManager.ServerType("Consumer", "Consumer", "", RequestServers.Consumer::new)));
 		access = new LocalManagerAccess(manager);
 		server.getContext().getServletContext().setAttribute(ManagerAccess.ATTRIBUTE, access);
 	}
@@ -178,6 +180,61 @@ class WebAppTest {
 			}
 		} finally {
 			c.disconnect();
+		}
+	}
+
+	/** an installed and running server of one of the request types */
+	private String running(String type, String name) throws Exception {
+		String key = keyOf(type, ".port");
+		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"" + type + "\",\"name\":\"" + name + "\",\"settings\":{\""
+				+ keyOf(type, ".dataStore") + "\":\"sample\",\"" + key + "\":\"" + freePort() + "\"}}"));
+		assertEquals(200, send("POST", "/api/setups/" + id + "/start", "").statusCode());
+		return id;
+	}
+
+	private JsonNode requests() throws Exception {
+		return JSON.readTree(get("/api/requests").body());
+	}
+
+	@Test
+	void anAdminRequestGoesFromItsProducerToAConsumerAndCanBeHidden() throws Exception {
+		RequestServers.CONSUMED.clear();
+		String producer = running("Producer", "mail");
+		try {
+			JsonNode alone = requests().get("requests");
+			assertEquals(2, alone.size());
+			assertEquals(0, alone.get(0).get("consumers").size(), "nothing consumes it yet");
+			Response none = send("POST", "/api/requests/add", "{\"from\":\"" + producer + "\",\"id\":\"record 1\"}");
+			assertEquals(409, none.statusCode(), none.body());
+
+			String consumer = running("Consumer", "dns");
+			try {
+				JsonNode record = requests().get("requests").get(0);
+				assertEquals("mail", record.get("fromName").asText());
+				assertEquals("dns", record.get("consumers").get(0).get("name").asText());
+
+				// hidden: out of the list and into the other one, and it can come back
+				String note = "{\"from\":\"" + producer + "\",\"id\":\"by hand\"}";
+				assertEquals(200, send("POST", "/api/requests/hide", note).statusCode());
+				assertEquals(1, requests().get("requests").size());
+				assertEquals("Register this fingerprint", requests().get("hidden").get(0).get("summary").asText());
+				assertEquals(200, send("POST", "/api/requests/unhide", note).statusCode());
+				assertEquals(0, requests().get("hidden").size());
+
+				// the details are the producer's, whatever the page sends
+				Response added = send("POST", "/api/requests/add",
+						"{\"from\":\"" + producer + "\",\"id\":\"record 1\",\"details\":\"other\"}");
+				assertEquals(200, added.statusCode(), added.body());
+				assertEquals(List.of("test.record mx1._domainkey TXT x"), RequestServers.CONSUMED);
+				assertEquals(1, requests().get("requests").size(), "the producer saw it was done");
+				assertEquals(409, send("POST", "/api/requests/add",
+						"{\"from\":\"" + producer + "\",\"id\":\"record 1\"}").statusCode());
+				assertEquals(404, send("POST", "/api/requests/hide", "{\"from\":\"none\",\"id\":\"x\"}").statusCode());
+			} finally {
+				send("POST", "/api/setups/" + consumer + "/stop", "");
+			}
+		} finally {
+			send("POST", "/api/setups/" + producer + "/stop", "");
 		}
 	}
 
@@ -905,7 +962,7 @@ class WebAppTest {
 		for (JsonNode t : servers) {
 			ids.add(t.get("id").asText());
 		}
-		assertEquals(java.util.Set.of("SampleServer", "IrcServer"), ids);
+		assertEquals(java.util.Set.of("SampleServer", "IrcServer", "Producer", "Consumer"), ids);
 		// a type the process does not have is not known to the admin, whatever is on its class path
 		assertEquals(404, get("/api/servers/MqttServer").statusCode());
 	}

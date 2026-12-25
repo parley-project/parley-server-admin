@@ -38,6 +38,9 @@ public class SetupStore {
 	/** The name of the file that holds the global settings: the ones every installed server gets, by bare key */
 	public static final String GLOBAL = "global.properties";
 
+	/** The name of the file that lists the admin requests a person has hidden, one line {@code uuid,request id} for each */
+	public static final String HIDDEN = "hidden-requests.txt";
+
 	private final FileSource folder;
 
 	/**
@@ -174,6 +177,7 @@ public class SetupStore {
 					index.remove(i);
 					writeIndex(index);
 					removeValues(setupFile(kind, id));
+					forgetHidden(id);
 					return true;
 				}
 			}
@@ -236,6 +240,73 @@ public class SetupStore {
 		if (file.exists() && !file.delete()) {
 			throw new IOException("Can't delete " + file);
 		}
+	}
+
+	/**
+	 * @param setup   the id of the installed server that produces the request
+	 * @param request the id it gives the request
+	 * @return true if a person has hidden it
+	 */
+	public synchronized boolean isHidden(String setup, String request) {
+		try {
+			return readHidden().contains(hiddenLine(setup, request));
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
+	/** Hide an admin request, or show it again. */
+	public synchronized void setHidden(String setup, String request, boolean hidden) {
+		try {
+			List<String> lines = readHidden();
+			String line = hiddenLine(setup, request);
+			if (hidden == lines.contains(line)) {
+				return;
+			}
+			if (hidden) {
+				lines.add(line);
+			} else {
+				lines.remove(line);
+			}
+			writeHidden(lines);
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
+	private static String hiddenLine(String setup, String request) {
+		return setup + "," + URLEncoder.encode(request, StandardCharsets.UTF_8);
+	}
+
+	/** what was hidden for a server that is gone */
+	private void forgetHidden(String setup) throws IOException {
+		List<String> lines = readHidden();
+		if (lines.removeIf(l -> l.startsWith(setup + ","))) {
+			writeHidden(lines);
+		}
+	}
+
+	private List<String> readHidden() throws IOException {
+		List<String> ret = new ArrayList<>();
+		FileSource file = folder.getChild(HIDDEN);
+		if (file.exists()) {
+			try (InputStream in = file.getInputStream()) {
+				for (String line : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\n")) {
+					if (!line.trim().isEmpty() && !line.startsWith("#")) {
+						ret.add(line.trim());
+					}
+				}
+			}
+		}
+		return ret;
+	}
+
+	private void writeHidden(List<String> lines) throws IOException {
+		StringBuilder buf = new StringBuilder("# uuid,request id\n");
+		for (String line : lines) {
+			buf.append(line).append('\n');
+		}
+		replace(folder.getChild(HIDDEN), buf.toString().getBytes(StandardCharsets.UTF_8));
 	}
 
 	/** @return the global settings, by bare key; empty when none was given */

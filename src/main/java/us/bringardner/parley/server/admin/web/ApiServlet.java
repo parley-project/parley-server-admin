@@ -18,6 +18,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import us.bringardner.parley.net.server.AdminRequest;
 import us.bringardner.parley.net.server.ServerManagerMBean;
 import us.bringardner.parley.net.server.ServerManagerMBean.ProblemInfo;
 import us.bringardner.parley.net.server.ServerManagerMBean.ServerTypeInfo;
@@ -61,6 +62,12 @@ import us.bringardner.parley.server.admin.SetupStore;
  * <li>{@code PUT setups/<uuid>}, body {@code {"name","group","settings"}}: changes them; 200, or 422</li>
  * <li>{@code POST setups/<uuid>/<start|stop|restart|on|off>}: 200 with the new {@code state}, or 409 with
  * {@code {"message"}}</li>
+ * <li>{@code GET requests}: the admin requests of the running servers, {@code {"requests":[{"from","fromName","id",
+ * "label","summary","details","consumers":[{"id","name"}]}],"hidden":[...the same]}}; the consumers are the running
+ * servers that consume the label</li>
+ * <li>{@code POST requests/add}, body {@code {"from","id","consumer"}}: gives the request to a consumer (the only one,
+ * when none is named); 200, or 409 with {@code {"message"}}</li>
+ * <li>{@code POST requests/<hide|unhide>}, body {@code {"from","id"}}: 200</li>
  * <li>{@code GET groups}: {@code {"groups":[{"id","name","members","ports"}]}}, the ports being those of all the members</li>
  * <li>{@code POST groups}, body {@code {"name","settings"}}: 201 with {@code {"id"}}, or 422</li>
  * <li>{@code GET groups/<uuid>}: {@code {"id","name","values":{bare key:value},"members":[{"id","name","kind"}],
@@ -86,6 +93,7 @@ public class ApiServlet extends HttpServlet {
 
 	private static final long serialVersionUID = 1L;
 	private static final ObjectMapper JSON = new ObjectMapper();
+	private static final System.Logger LOG = System.getLogger(ApiServlet.class.getName());
 
 	/** Sent with every request that changes something: another site's form can't add a header */
 	static final String HEADER_WEB = "X-Admin-Web";
@@ -270,6 +278,8 @@ public class ApiServlet extends HttpServlet {
 			}
 		} else if (p.length == 4 && p[0].equals("setups") && p[2].equals("web")) {
 			pageFile(req, res, p[1], p[3]);
+		} else if (p.length == 1 && p[0].equals("requests")) {
+			requests(req, res);
 		} else if (p.length == 1 && p[0].equals("setups")) {
 			// what is installed is known without the process; its state only while it can be reached
 			Map<String, SetupInfo> states = states(req);
@@ -415,6 +425,18 @@ public class ApiServlet extends HttpServlet {
 		} else if (p.length == 2 && p[0].equals("java") && p[1].equals("check")) {
 			ServerManagerMBean.JavaCheckInfo check = manager(req).checkJava(text(body(req).get("java")));
 			send(res, 200, Map.of("ok", check.isOk(), "message", check.getMessage()));
+		} else if (p.length == 2 && p[0].equals("requests") && p[1].equals("add")) {
+			addRequest(req, res);
+		} else if (p.length == 2 && p[0].equals("requests") && (p[1].equals("hide") || p[1].equals("unhide"))) {
+			Map<String, Object> body = body(req);
+			String from = text(body.get("from"));
+			String id = text(body.get("id"));
+			if (store().get(from) == null || id.isEmpty()) {
+				res.sendError(404);
+				return;
+			}
+			store().setHidden(from, id, p[1].equals("hide"));
+			send(res, 200, Map.of("hidden", p[1].equals("hide")));
 		} else if (p.length == 1 && p[0].equals("groups")) {
 			Map<String, Object> body = body(req);
 			String name = text(body.get("name"));
@@ -750,6 +772,128 @@ public class ApiServlet extends HttpServlet {
 			return;
 		}
 		send(res, 200, Map.of("state", state(m.setup(id))));
+	}
+
+	// ---------------------------------------------------------------- admin requests
+
+	// The admin knows nothing about what a request is for: it matches the label to the servers that consume it and
+	// passes the details on as they are.
+
+	/** the installed servers that are running, by id */
+	private Map<String, Setup> running(ServerManagerMBean m) {
+		Map<String, Setup> ret = new LinkedHashMap<>();
+		List<String> up = new ArrayList<>();
+		for (SetupInfo i : m.setups()) {
+			if ("RUNNING".equals(i.getState())) {
+				up.add(i.getId());
+			}
+		}
+		for (Setup s : store().list()) {
+			if (up.contains(s.getId())) {
+				ret.put(s.getId(), s);
+			}
+		}
+		return ret;
+	}
+
+	/** what one server produces; nothing when it can't say, so that one server does not hide the others' */
+	private static List<AdminRequest> produced(ServerManagerMBean m, String id) {
+		try {
+			return m.producedAdminRequests(id);
+		} catch (RuntimeException e) {
+			if (isConnection(e)) {
+				throw e;
+			}
+			LOG.log(System.Logger.Level.WARNING, "A server can't list its admin requests", e);
+			return List.of();
+		}
+	}
+
+	private static List<String> consumed(ServerManagerMBean m, String id) {
+		try {
+			return m.consumedAdminRequestLabels(id);
+		} catch (RuntimeException e) {
+			if (isConnection(e)) {
+				throw e;
+			}
+			LOG.log(System.Logger.Level.WARNING, "A server can't say what it consumes", e);
+			return List.of();
+		}
+	}
+
+	private void requests(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
+		ServerManagerMBean m = manager(req);
+		Map<String, Setup> running = running(m);
+		Map<String, List<String>> labels = new LinkedHashMap<>();
+		running.keySet().forEach(id -> labels.put(id, consumed(m, id)));
+		List<Map<String, Object>> shown = new ArrayList<>();
+		List<Map<String, Object>> hidden = new ArrayList<>();
+		for (Setup s : running.values()) {
+			for (AdminRequest r : produced(m, s.getId())) {
+				List<Map<String, String>> consumers = new ArrayList<>();
+				labels.forEach((id, consumes) -> {
+					if (consumes.contains(r.getLabel())) {
+						consumers.add(Map.of("id", id, "name", running.get(id).getName()));
+					}
+				});
+				Map<String, Object> out = new LinkedHashMap<>();
+				out.put("from", s.getId());
+				out.put("fromName", s.getName());
+				out.put("id", r.getId());
+				out.put("label", r.getLabel());
+				out.put("summary", r.getSummary());
+				out.put("details", r.getDetails());
+				out.put("consumers", consumers);
+				(store().isHidden(s.getId(), r.getId()) ? hidden : shown).add(out);
+			}
+		}
+		send(res, 200, Map.of("requests", shown, "hidden", hidden));
+	}
+
+	/** give one request to one consumer: the producer is asked for it again, so the page passes no details */
+	private void addRequest(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
+		Map<String, Object> body = body(req);
+		String from = text(body.get("from"));
+		String id = text(body.get("id"));
+		String chosen = text(body.get("consumer"));
+		ServerManagerMBean m = manager(req);
+		Map<String, Setup> running = running(m);
+		AdminRequest request = null;
+		if (running.containsKey(from)) {
+			for (AdminRequest r : produced(m, from)) {
+				if (r.getId().equals(id)) {
+					request = r;
+				}
+			}
+		}
+		if (request == null) {
+			send(res, 409, Map.of("message", "That is no longer needed"));
+			return;
+		}
+		if (chosen.isEmpty()) {
+			List<String> able = new ArrayList<>();
+			for (String consumer : running.keySet()) {
+				if (consumed(m, consumer).contains(request.getLabel())) {
+					able.add(consumer);
+				}
+			}
+			if (able.size() != 1) {
+				send(res, 409, Map.of("message", able.isEmpty() ? "No running server can do this" : "Choose which server"));
+				return;
+			}
+			chosen = able.get(0);
+		}
+		if (!running.containsKey(chosen)) {
+			send(res, 409, Map.of("message", "That server is not running"));
+			return;
+		}
+		try {
+			m.consumeAdminRequest(chosen, request.getLabel(), request.getDetails());
+		} catch (IllegalArgumentException | IllegalStateException e) {
+			send(res, 409, Map.of("message", running.get(chosen).getName() + ": " + e.getMessage()));
+			return;
+		}
+		send(res, 200, Map.of("consumer", running.get(chosen).getName()));
 	}
 
 	// ---------------------------------------------------------------- the pages' data

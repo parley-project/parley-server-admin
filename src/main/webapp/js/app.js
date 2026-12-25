@@ -835,6 +835,8 @@
 	var dashboardBusy = false;
 	var dashboardShown = '';   // what is drawn, so that nothing is redrawn while nothing changes
 	var dashboardMembers = []; // every installed server, as last read
+	var adminRequests = { requests: [], hidden: [] }; // what the running servers hand over, as last read
+	var showHidden = false;
 
 	function isRunning(s) { return s.state === 'RUNNING'; }
 	function isOn(s) { return s.on !== false; } // one the process does not have yet is on
@@ -852,6 +854,8 @@
 		show('dashboard');
 		dashboardShown = '';
 		$('boxes').textContent = '';
+		$('adminRequests').hidden = true;
+		showHidden = false;
 		$('runningCount').textContent = '';
 		$('startAll').disabled = true;
 		$('stopAll').disabled = true;
@@ -865,18 +869,104 @@
 	}
 
 	function loadDashboard() {
-		return loadGroups().then(function () { return api('GET', 'setups'); }).then(function (r) {
+		return loadGroups().then(function () { return Promise.all([api('GET', 'setups'), api('GET', 'requests')]); }).then(function (answers) {
+			var r = answers[0];
 			if ($('dashboard').hidden) { return; }
 			if (r.status !== 200) { throw new Error(plain(r.status)); }
-			var now = JSON.stringify([groups.map(function (g) { return [g.id, g.name]; }), r.data.setups]);
+			var asked = answers[1].status === 200 ? answers[1].data : { requests: [], hidden: [] };
+			var now = JSON.stringify([groups.map(function (g) { return [g.id, g.name]; }), r.data.setups, asked]);
 			if (now === dashboardShown) { return; }
 			dashboardShown = now;
 			dashboardMembers = r.data.setups;
+			adminRequests = asked;
 			drawDashboard();
 		}).catch(function (e) { problem('The dashboard could not be read: ' + e.message); });
 	}
 
+	// ---------------------------------------------------------------- admin requests
+
+	function drawRequests() {
+		var list = $('requestList');
+		var hiddenList = $('hiddenList');
+		var toggle = $('hiddenToggle');
+		var count = adminRequests.hidden.length;
+		list.textContent = '';
+		hiddenList.textContent = '';
+		$('adminRequests').hidden = !adminRequests.requests.length && !count;
+		adminRequests.requests.forEach(function (q) { list.appendChild(requestBox(q, false)); });
+		adminRequests.hidden.forEach(function (q) { hiddenList.appendChild(requestBox(q, true)); });
+		if (!count) { showHidden = false; }
+		toggle.hidden = !count;
+		toggle.textContent = count + ' hidden' + (showHidden ? ' \u25b4' : ' \u25be');
+		toggle.setAttribute('aria-expanded', String(showHidden));
+		hiddenList.hidden = !showHidden;
+	}
+
+	function requestBox(q, hidden) {
+		var box = make('div', null, 'request');
+		box.appendChild(make('p', q.summary || q.label, 'summary'));
+		box.appendChild(make('p', 'From ' + q.fromName, 'facts'));
+		var able = q.consumers || [];
+		var actions = make('p', null, 'actions');
+		function button(text, run) {
+			var b = make('button', text);
+			b.type = 'button';
+			b.addEventListener('click', function () { b.disabled = true; run(); });
+			actions.appendChild(b);
+		}
+		if (!q.details) {
+			if (!able.length) { box.appendChild(make('p', 'No running server can do this, so it is for you to do.', 'note')); }
+		} else if (able.length) {
+			var more = make('details');
+			more.appendChild(make('summary', 'Details'));
+			more.appendChild(make('pre', q.details));
+			box.appendChild(more);
+		} else {
+			box.appendChild(make('p', 'No running server can do this. Do it yourself with these details:', 'note'));
+			box.appendChild(make('pre', q.details));
+		}
+		if (able.length) {
+			var choice = null;
+			if (able.length > 1) {
+				choice = make('select');
+				choice.setAttribute('aria-label', 'Which server');
+				able.forEach(function (c) {
+					var option = make('option', c.name);
+					option.value = c.id;
+					choice.appendChild(option);
+				});
+				actions.appendChild(choice);
+			}
+			button('Add', function () { sendRequest('add', q, choice ? choice.value : able[0].id); });
+		} else if (q.details && navigator.clipboard) {
+			button('Copy details', function () {
+				navigator.clipboard.writeText(q.details).then(function () { flash('Copied.'); dashboardShown = ''; loadDashboard(); });
+			});
+		}
+		button(hidden ? 'Show again' : 'Hide', function () { sendRequest(hidden ? 'unhide' : 'hide', q); });
+		box.appendChild(actions);
+		return box;
+	}
+
+	function sendRequest(what, q, consumer) {
+		flash('');
+		problem('');
+		var body = { from: q.from, id: q.id };
+		if (consumer) { body.consumer = consumer; }
+		api('POST', 'requests/' + what, body).then(function (r) {
+			var d = r.data || {};
+			if (r.status !== 200) {
+				problem(d.message || plain(r.status));
+			} else if (what === 'add') {
+				flash('Sent to ' + d.consumer + '. It stays listed until ' + q.fromName + ' sees that it is done.');
+			}
+			dashboardShown = '';
+			return loadDashboard();
+		}).catch(function (e) { problem(e.message); });
+	}
+
 	function drawDashboard() {
+		drawRequests();
 		var box = $('boxes');
 		box.textContent = '';
 		var all = dashboardMembers;
@@ -1827,6 +1917,7 @@
 		$('next').disabled = !chosen;
 	});
 	$('startAll').addEventListener('click', function () { actOn('all servers', dashboardMembers, 'start'); });
+	$('hiddenToggle').addEventListener('click', function () { showHidden = !showHidden; drawRequests(); });
 	$('stopAll').addEventListener('click', function () { actOn('all servers', dashboardMembers, 'stop'); });
 	$('next').addEventListener('click', next);
 	$('back').addEventListener('click', back);

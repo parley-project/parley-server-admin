@@ -2,6 +2,13 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Added (2026-12-25: admin requests on the dashboard)
+
+- The dashboard lists what running servers hand over to be done (parley-net's admin requests). **Add** gives one to a
+  running server that can do it, asking which only when there is more than one. When none can, the details are shown so a
+  person can do it. **Hide** takes it off the list; the dashboard shows how many are hidden, and they can be shown again.
+  What was hidden is kept in `hidden-requests.txt`. This application knows nothing of what a request is for.
+
 ### Added (2026-12-23: a server's own page)
 
 - **A server's page runs in a sandboxed frame** and can only have requests passed on to its own server. For those who
