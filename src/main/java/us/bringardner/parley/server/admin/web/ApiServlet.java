@@ -5,6 +5,8 @@ import java.security.MessageDigest;
 import java.nio.charset.StandardCharsets;
 import java.io.IOException;
 import java.lang.reflect.UndeclaredThrowableException;
+import java.util.IdentityHashMap;
+import java.util.Collections;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -435,7 +437,7 @@ public class ApiServlet extends HttpServlet {
 				res.sendError(404);
 				return;
 			}
-			store().setHidden(from, id, p[1].equals("hide"));
+			hide(manager(req), from, id, p[1].equals("hide"));
 			send(res, 200, Map.of("hidden", p[1].equals("hide")));
 		} else if (p.length == 1 && p[0].equals("groups")) {
 			Map<String, Object> body = body(req);
@@ -826,10 +828,20 @@ public class ApiServlet extends HttpServlet {
 		Map<String, Setup> running = running(m);
 		Map<String, List<String>> labels = new LinkedHashMap<>();
 		running.keySet().forEach(id -> labels.put(id, consumed(m, id)));
-		List<Map<String, Object>> shown = new ArrayList<>();
-		List<Map<String, Object>> hidden = new ArrayList<>();
+		// servers that do one job between them hand over the same request: it is listed once, with all their names
+		Map<List<String>, Map<String, Object>> found = new LinkedHashMap<>();
+		Set<Map<String, Object>> putAway = Collections.newSetFromMap(new IdentityHashMap<>());
 		for (Setup s : running.values()) {
 			for (AdminRequest r : produced(m, s.getId())) {
+				List<String> same = List.of(r.getLabel(), r.getSummary(), r.getDetails());
+				Map<String, Object> listed = found.get(same);
+				if (listed != null) {
+					listed.put("fromName", listed.get("fromName") + ", " + s.getName());
+					if (store().isHidden(s.getId(), r.getId())) {
+						putAway.add(listed);
+					}
+					continue;
+				}
 				List<Map<String, String>> consumers = new ArrayList<>();
 				labels.forEach((id, consumes) -> {
 					if (consumes.contains(r.getLabel())) {
@@ -844,10 +856,38 @@ public class ApiServlet extends HttpServlet {
 				out.put("summary", r.getSummary());
 				out.put("details", r.getDetails());
 				out.put("consumers", consumers);
-				(store().isHidden(s.getId(), r.getId()) ? hidden : shown).add(out);
+				found.put(same, out);
+				if (store().isHidden(s.getId(), r.getId())) {
+					putAway.add(out);
+				}
 			}
 		}
+		List<Map<String, Object>> shown = new ArrayList<>();
+		List<Map<String, Object>> hidden = new ArrayList<>();
+		found.values().forEach(out -> (putAway.contains(out) ? hidden : shown).add(out));
 		send(res, 200, Map.of("requests", shown, "hidden", hidden));
+	}
+
+	/** hide or show a request, for every server that hands over the same one */
+	private void hide(ServerManagerMBean m, String from, String id, boolean hide) {
+		store().setHidden(from, id, hide);
+		Map<String, Setup> running = running(m);
+		if (!running.containsKey(from)) {
+			return;
+		}
+		for (AdminRequest r : produced(m, from)) {
+			if (!r.getId().equals(id)) {
+				continue;
+			}
+			for (String other : running.keySet()) {
+				for (AdminRequest o : produced(m, other)) {
+					if (o.getLabel().equals(r.getLabel()) && o.getSummary().equals(r.getSummary())
+							&& o.getDetails().equals(r.getDetails())) {
+						store().setHidden(other, o.getId(), hide);
+					}
+				}
+			}
+		}
 	}
 
 	/** give one request to one consumer: the producer is asked for it again, so the page passes no details */

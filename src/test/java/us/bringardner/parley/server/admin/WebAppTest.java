@@ -221,6 +221,19 @@ class WebAppTest {
 				assertEquals(200, send("POST", "/api/requests/unhide", note).statusCode());
 				assertEquals(0, requests().get("hidden").size());
 
+				// a second server handing over the same requests adds its name to them, not more of them
+				String twin = running("Producer", "mail2");
+				try {
+					assertEquals(2, requests().get("requests").size());
+					assertEquals("mail, mail2", requests().get("requests").get(0).get("fromName").asText());
+					assertEquals(200, send("POST", "/api/requests/hide", note).statusCode());
+					assertEquals(1, requests().get("requests").size());
+					assertEquals(1, requests().get("hidden").size());
+					assertEquals(200, send("POST", "/api/requests/unhide", note).statusCode());
+				} finally {
+					send("POST", "/api/setups/" + twin + "/stop", "");
+				}
+
 				// the details are the producer's, whatever the page sends
 				Response added = send("POST", "/api/requests/add",
 						"{\"from\":\"" + producer + "\",\"id\":\"record 1\",\"details\":\"other\"}");

@@ -7,6 +7,7 @@
 - The dashboard lists what running servers hand over to be done (parley-net's admin requests). **Add** gives one to a
   running server that can do it, asking which only when there is more than one. When none can, the details are shown so a
   person can do it. **Hide** takes it off the list; the dashboard shows how many are hidden, and they can be shown again.
+  Servers that hand over the same request are listed together, once.
   What was hidden is kept in `hidden-requests.txt`. This application knows nothing of what a request is for.
 
 ### Added (2026-12-23: a server's own page)
