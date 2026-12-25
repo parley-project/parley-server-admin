@@ -59,13 +59,13 @@
 		$('flash').hidden = !text;
 	}
 	function show(name) {
-		['dashboard', 'home', 'wizard', 'setup', 'groupPage', 'globalPage', 'javaPage', 'serverPage'].forEach(function (s) { $(s).hidden = s !== name; });
+		['dashboard', 'home', 'wizard', 'setup', 'groupPage', 'globalPage', 'javaPage', 'logsPage', 'serverPage'].forEach(function (s) { $(s).hidden = s !== name; });
 		// a server's own page is taken away when it is left
 		if (name !== 'serverPage') { leaveServerPage(); }
 		// the side's link for the page on view
 		var links = document.querySelectorAll('.nav a');
 		for (var i = 0; i < links.length; i++) {
-			var page = name === 'dashboard' ? '#/dashboard' : name === 'wizard' ? '#/install' : name === 'javaPage' ? '#/java' : '#/';
+			var page = name === 'dashboard' ? '#/dashboard' : name === 'wizard' ? '#/install' : name === 'javaPage' ? '#/java' : name === 'logsPage' ? '#/logs' : '#/';
 			links[i].classList.toggle('active', links[i].getAttribute('href') === page);
 		}
 	}
@@ -1017,6 +1017,11 @@
 		var top = make('div', null, 'boxHead');
 		top.appendChild(head);
 		top.appendChild(settings);
+		if (members.length) {
+			var log = make('a', 'Logs', 'btn');
+			log.href = '#/logs/' + members.map(function (s) { return encodeURIComponent(s.id); }).join(',');
+			top.appendChild(log);
+		}
 		box.appendChild(top);
 		box.appendChild(make('p', isGroup ? 'Group, ' + plural(members.length, 'server') : about, 'about'));
 		if (!members.length) { box.appendChild(make('p', 'No server is in this group.', 'note')); }
@@ -1893,6 +1898,146 @@
 
 	// told on the list, after the page that sent a person there is gone (a page that no longer has what it showed, a deleted server)
 	var afterGoingHome = '';
+	// ---------------------------------------------------------------- the servers' logs
+
+	var LOG_LEVELS = [['', 'As the logging settings say'], ['error', 'Errors only'], ['warn', 'Warnings'], ['info', 'Normal'], ['debug', 'Detailed']];
+	var LOG_ROWS = 2000;
+	var logView = { timer: null, last: 0, round: 0 }; // round: which page or filter an answer belongs to
+
+	function leaveLogs() {
+		window.clearTimeout(logView.timer);
+		logView.timer = null;
+		logView.round++;
+	}
+
+	// ids: the installed servers to start with; none for all
+	function logsPage(ids) {
+		show('logsPage');
+		$('logsNote').textContent = 'Loading\u2026';
+		$('logsBody').hidden = true;
+		var round = logView.round;
+		api('GET', 'logs/status').then(function (r) {
+			if (round !== logView.round) { return; }
+			var d = r.data || {};
+			if (r.status !== 200 || !d.tool) {
+				$('logsNote').textContent = d.message || d.problem || plain(r.status);
+				return;
+			}
+			var notes = [];
+			if (d.problem) { notes.push(d.problem); }
+			if (d.separate.length) {
+				notes.push('Logs are not available yet for servers that run in their own Java process: ' + d.separate.join(', ') + '.');
+			}
+			$('logsNote').textContent = notes.join(' ');
+			$('logsBody').hidden = false;
+			fillLogServers(d.servers, ids);
+			drawLogLevels(d.servers);
+			$('logFiles').textContent = d.files.length ? 'Older lines are in the log file: ' + d.files.join(', ')
+				: 'These lines are not written to a file, so only the newest are kept.';
+			reloadLog();
+		}).catch(function (e) { problem('The logs could not be read: ' + e.message); });
+	}
+
+	function fillLogServers(list, ids) {
+		var select = $('logServer');
+		select.textContent = '';
+		function option(value, text) {
+			var o = make('option', text);
+			o.value = value;
+			select.appendChild(o);
+		}
+		option('', 'All servers');
+		list.forEach(function (s) { option(s.server, s.label); });
+		var wanted = list.filter(function (s) { return s.ids.some(function (id) { return ids.indexOf(id) >= 0; }); });
+		var value = wanted.map(function (s) { return s.server; }).join(',');
+		// a group's card asks for several at once
+		if (wanted.length > 1) { option(value, wanted.map(function (s) { return s.label; }).join(', ')); }
+		select.value = value;
+	}
+
+	function drawLogLevels(list) {
+		var box = $('logLevels');
+		box.textContent = '';
+		list.forEach(function (s) {
+			var label = make('label', s.label);
+			var select = make('select');
+			LOG_LEVELS.forEach(function (l) {
+				var o = make('option', l[1]);
+				o.value = l[0];
+				select.appendChild(o);
+			});
+			select.value = s.level;
+			select.addEventListener('change', function () {
+				problem('');
+				select.disabled = true;
+				api('POST', 'logs/level', { server: s.server, level: select.value }).then(function (r) {
+					select.disabled = false;
+					if (r.status !== 200) {
+						problem((r.data && r.data.message) || plain(r.status));
+						return;
+					}
+					s.level = select.value;
+				}).catch(function (e) { select.disabled = false; problem('The level could not be set: ' + e.message); });
+			});
+			label.appendChild(select);
+			box.appendChild(label);
+		});
+		if (!list.length) { box.appendChild(make('p', 'No installed server writes to this log.', 'note')); }
+	}
+
+	// start again from the oldest line kept, with what is chosen now
+	function reloadLog() {
+		leaveLogs();
+		logView.last = 0;
+		$('logLines').textContent = '';
+		readLog();
+	}
+
+	function readLog() {
+		var round = logView.round;
+		var query = 'logs?after=' + logView.last + '&level=' + encodeURIComponent($('logShow').value)
+			+ '&servers=' + encodeURIComponent($('logServer').value) + '&text=' + encodeURIComponent($('logText').value);
+		var again = function () { if (round === logView.round) { logView.timer = window.setTimeout(tick, 2000); } };
+		api('GET', query).then(function (r) {
+			if (round !== logView.round) { return; }
+			if (r.status !== 200) {
+				problem((r.data && r.data.message) || plain(r.status));
+				return;
+			}
+			// the process was restarted: its numbers start over
+			if (r.data.last < logView.last) { reloadLog(); return; }
+			showLines(r.data.lines);
+			logView.last = r.data.last;
+			again();
+		}).catch(again);
+		function tick() {
+			if (round !== logView.round) { return; }
+			if ($('logPause').checked) { again(); } else { readLog(); }
+		}
+	}
+
+	function showLines(lines) {
+		var box = $('logLines');
+		var atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 20;
+		lines.forEach(function (l) {
+			var row = make('div', null, 'logLine ' + l.level);
+			var when = new Date(l.time);
+			function two(n) { return (n < 10 ? '0' : '') + n; }
+			row.appendChild(make('span', two(when.getMonth() + 1) + '-' + two(when.getDate()) + ' ' + two(when.getHours()) + ':' + two(when.getMinutes())
+				+ ':' + two(when.getSeconds()), 'logTime'));
+			row.appendChild(make('span', l.level, 'logLevel'));
+			var text = make('span', l.message, 'logMessage');
+			text.title = l.logger + ' [' + l.thread + ']';
+			row.appendChild(text);
+			if (l.error) { row.appendChild(make('pre', l.error)); }
+			box.appendChild(row);
+		});
+		while (box.childNodes.length > LOG_ROWS) { box.removeChild(box.firstChild); }
+		if (!box.firstChild) { box.appendChild(make('p', 'No lines yet.', 'note')); }
+		else if (lines.length && box.firstChild.tagName === 'P') { box.removeChild(box.firstChild); }
+		if (atEnd) { box.scrollTop = box.scrollHeight; }
+	}
+
 	function goHome(message) {
 		afterGoingHome = message;
 		if (location.hash === '#/' || location.hash === '') { route(); } else { location.hash = '#/'; }
@@ -1904,6 +2049,7 @@
 		var flashed = !$('flash').hidden;
 		problem('');
 		leaveDashboard();
+		leaveLogs();
 		if (!signedIn) {
 			// nothing to see until someone is signed in
 			flash('');
@@ -1916,6 +2062,7 @@
 		else if (parts[0] === 'install') { flash(''); install(); }
 		else if (parts[0] === 'global') { flash(''); globalPage(); }
 		else if (parts[0] === 'java') { flash(''); javaPage(); }
+		else if (parts[0] === 'logs') { flash(''); logsPage(parts[1] ? parts[1].split(',').map(decodeURIComponent) : []); }
 		else if (parts[0] === 'group' && parts[1]) { flash(''); group(decodeURIComponent(parts[1])); }
 		else if (parts[0] === 'page' && parts[1]) { flash(''); serverPage(decodeURIComponent(parts[1])); }
 		else if (parts[0] === 'setup' && parts[1]) { if (!flashed) { flash(''); } setup(decodeURIComponent(parts[1])); }
@@ -1948,6 +2095,9 @@
 	$('deleteSetup').addEventListener('click', deleteSetup);
 	$('deleteGroup').addEventListener('click', deleteGroup);
 	$('addGroup').addEventListener('click', addGroup);
+	$('logServer').addEventListener('change', reloadLog);
+	$('logShow').addEventListener('change', reloadLog);
+	$('logText').addEventListener('change', reloadLog);
 	$('newGroup').addEventListener('keydown', function (e) { if (e.key === 'Enter') { addGroup(); } });
 	$('name').addEventListener('keydown', function (e) { if (e.key === 'Enter') { next(); } });
 	window.addEventListener('hashchange', route);

@@ -389,3 +389,20 @@ pre.command { white-space: pre-wrap; word-break: break-all; font-size: 0.85em; m
 /* a server's own page, in its sandboxed frame: it scrolls inside, so that its dialogs are in view */
 #serverPage h2 { margin: 0 0 10px; }
 iframe.server-page { display: block; width: 100%; height: calc(100vh - 290px); min-height: 420px; border: 0; }
+
+/* the Logs page */
+.logTools { flex-wrap: wrap; }
+.logLines { height: 55vh; overflow: auto; background: var(--field); color: var(--field-text); border: 1px solid var(--accent);
+	border-radius: 6px; padding: 6px 8px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+.logLine { display: flex; flex-wrap: wrap; gap: 0 8px; padding: 1px 0; }
+.logLine .logTime { opacity: 0.7; white-space: nowrap; }
+.logLine .logLevel { width: 3.5em; }
+.logLine .logMessage { flex: 1 1 20em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.logLine.WARN .logLevel, .logLine.ERROR .logLevel { font-weight: bold; }
+.logLine.WARN .logLevel { text-decoration: underline; }
+.logLine.ERROR { border-left: 3px solid currentColor; padding-left: 4px; }
+.logLine pre { flex-basis: 100%; margin: 0; white-space: pre-wrap; }
+.logLevels label { display: flex; justify-content: space-between; align-items: center; gap: 12px; max-width: 34em; margin: 4px 0; }
+.logTools select, .logTools input[type="search"], .logLevels select { width: auto; margin: 0; }
+.logTools label { margin: 0; }
+.logTools { justify-content: flex-start; align-items: center; gap: 8px; }

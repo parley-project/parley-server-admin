@@ -1,0 +1,217 @@
+/**
+ * Copyright 1998-2026 Tony Bringardner
+ *
+ *   Licensed under the Apache License, Version 2.0 (the "License");
+ *   you may not use this file except in compliance with the License.
+ *   You may obtain a copy of the License at
+ *
+ *       http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *   Unless required by applicable law or agreed to in writing, software
+ *   distributed under the License is distributed on an "AS IS" BASIS,
+ *   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *   See the License for the specific language governing permissions and
+ *   limitations under the License.
+ *
+ *	@author Tony Bringardner
+ */
+package us.bringardner.parley.server.admin.logs;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.lang.System.Logger.Level;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import us.bringardner.parley.files.FileSource;
+
+/**
+ * The logs of the process that runs the servers: the newest lines, and the level of each server. The chosen levels are
+ * kept in the file {@value #LEVELS_FILE} of the data store and applied again when the process starts.
+ */
+public class LogControl implements LogControlMBean {
+
+	public static final String LEVELS_FILE = "admin-log-levels.properties";
+	/** How many lines are kept */
+	static final int CAPACITY = 5_000;
+	static final int PAGE = 500;
+
+	private static final ObjectMapper JSON = new ObjectMapper();
+
+	private final LogStore store = new LogStore(CAPACITY);
+	private final ServerLevels levels = new ServerLevels();
+	private final LogBackend backend;
+	private final Supplier<Map<String, String>> serverNames;
+	private final Supplier<String> dataStore;
+	private Map<String, String> names;
+	private boolean loaded;
+	private volatile String problem;
+
+	/**
+	 * @param backend     the logging tool; null when it is one that can't be managed
+	 * @param serverNames the name each type of server gives itself, by the type's ID; asked when first needed
+	 * @param dataStore   where the data store is; empty while that isn't known
+	 */
+	public LogControl(LogBackend backend, Supplier<Map<String, String>> serverNames, Supplier<String> dataStore) {
+		this.backend = backend;
+		this.serverNames = serverNames;
+		this.dataStore = dataStore;
+		if (backend == null) {
+			problem = "The logging tool this process uses can't be managed from here. Parley logging, Logback and Log4j can.";
+		}
+	}
+
+	/** Start collecting lines */
+	public void start() {
+		if (backend != null) {
+			backend.attach((time, level, logger, thread, message, error) -> store.add(time, level, levels.serverOf(thread, message), logger, thread,
+					message, error), levels);
+		}
+	}
+
+	public void stop() {
+		if (backend != null) {
+			backend.detach();
+		}
+	}
+
+	/** @return the logging tool System.Logger writes to, or null when it is one that can't be managed */
+	public static LogBackend backendFor(System.Logger logger) {
+		String type = logger.getClass().getName();
+		if (type.startsWith("us.bringardner.parley.logging.")) {
+			return new ParleyBackend();
+		}
+		if (type.startsWith("org.apache.logging.log4j.")) {
+			return new Log4jBackend();
+		}
+		if (type.startsWith("org.slf4j.")
+				&& org.slf4j.LoggerFactory.getILoggerFactory().getClass().getName().startsWith("ch.qos.logback.")) {
+			return new LogbackBackend();
+		}
+		return null;
+	}
+
+	/** Read the server names and the kept levels, once the data store is known */
+	public synchronized void load() {
+		if (names == null) {
+			names = serverNames.get();
+			levels.setNames(names.values());
+		}
+		String where = dataStore.get();
+		if (loaded || where == null || where.trim().isEmpty()) {
+			return;
+		}
+		try {
+			FileSource file = levelsFile(where);
+			if (file.exists()) {
+				Properties p = new Properties();
+				try (InputStream in = file.getInputStream()) {
+					p.load(in);
+				}
+				for (String server : p.stringPropertyNames()) {
+					levels.set(server, parse(p.getProperty(server)));
+				}
+			}
+			loaded = true;
+		} catch (IOException | RuntimeException e) {
+			problem = "The saved log levels can't be read: " + e.getMessage();
+		}
+	}
+
+	private static FileSource levelsFile(String dataStore) throws IOException {
+		return FileSource.of(dataStore).getChild(LEVELS_FILE);
+	}
+
+	static Level parse(String level) {
+		switch (level == null ? "" : level.trim().toLowerCase(Locale.ROOT)) {
+		case "error":
+			return Level.ERROR;
+		case "warn":
+			return Level.WARNING;
+		case "info":
+			return Level.INFO;
+		case "debug":
+			return Level.DEBUG;
+		default:
+			return null;
+		}
+	}
+
+	private static String word(Level level) {
+		return level == Level.WARNING ? "warn" : level.name().toLowerCase(Locale.ROOT);
+	}
+
+	@Override
+	public String status() {
+		load();
+		Map<String, Object> ret = new LinkedHashMap<>();
+		ret.put("tool", backend == null ? null : backend.toolName());
+		ret.put("problem", problem);
+		ret.put("files", backend == null ? List.of() : backend.files());
+		ret.put("last", store.lastSeq());
+		ret.put("names", names);
+		Map<String, String> chosen = new LinkedHashMap<>();
+		levels.chosen().forEach((server, level) -> chosen.put(server, word(level)));
+		ret.put("levels", chosen);
+		return json(ret);
+	}
+
+	@Override
+	public String lines(long after, String least, String servers, String text) {
+		load();
+		Level min = parse(least);
+		Set<String> only = servers == null ? Set.of()
+				: Arrays.stream(servers.split(",")).map(String::trim).filter(s -> !s.isEmpty()).collect(Collectors.toSet());
+		long last = store.lastSeq();
+		Map<String, Object> ret = new LinkedHashMap<>();
+		ret.put("lines", store.query(after, min == null ? Level.TRACE : min, only, text, PAGE));
+		ret.put("last", last);
+		return json(ret);
+	}
+
+	@Override
+	public synchronized void setLevel(String server, String level) {
+		load();
+		if (server == null || !names.containsValue(server)) {
+			throw new IllegalArgumentException("There is no such server");
+		}
+		Level chosen = parse(level);
+		if (chosen == null && level != null && !level.isEmpty()) {
+			throw new IllegalArgumentException("There is no such level");
+		}
+		levels.set(server, chosen);
+		save();
+	}
+
+	private void save() {
+		String where = dataStore.get();
+		if (where == null || where.trim().isEmpty()) {
+			return;
+		}
+		Properties p = new Properties();
+		levels.chosen().forEach((server, level) -> p.setProperty(server, word(level)));
+		try (OutputStream out = levelsFile(where).getOutputStream()) {
+			p.store(out, "The log level of each server, set on the administration's Logs page");
+		} catch (IOException e) {
+			throw new IllegalStateException("The level is set, but it can't be saved for the next start: " + e.getMessage());
+		}
+	}
+
+	private static String json(Object o) {
+		try {
+			return JSON.writeValueAsString(o);
+		} catch (IOException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+}

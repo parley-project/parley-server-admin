@@ -2,6 +2,12 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Added (2026-12-25: logs)
+
+- **A Logs page**: the servers' newest lines, filtered by server, level or text, and a level for each server, with
+  Parley's logger, Logback or Log4j. See Logs in the README, including what a system service's start line needs.
+- The war now carries parley-logging.
+
 ### Added (2026-12-25: admin requests on the dashboard)
 
 - The dashboard lists what running servers hand over to be done (parley-net's admin requests). **Add** gives one to a

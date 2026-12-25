@@ -98,6 +98,23 @@ mvn package          # target/parley-server-admin.war
 From Eclipse, run `DevServer` (in the tests) as a Java Application with the project as the working directory; it serves
 `http://localhost:8080/parley-server-admin/`.
 
+## Logs
+
+The **Logs** page shows what the servers write and sets how much each one writes (errors only, warnings, normal or
+detailed). A Logs button on each dashboard card opens it for that card's servers. It is for an administrator of the
+primary domain.
+
+- The administration starts the process with `us.bringardner.parley.server.admin.logs.AdminManagerMain`, which sets up
+  the log control and then starts `ServerManagerMain`. **Where a system service starts the process, its start line must
+  name `AdminManagerMain`** and have this application's jars on the class path; otherwise the page says so.
+- It works with Parley's logger (parley-logging, which the war carries), Logback and Log4j 2. To use Logback or Log4j,
+  put it and its `System.Logger` bridge on the process's class path and leave parley-logging off it.
+- A line belongs to a server by its session ID (`[FtpServer-15]`) or its thread's name. Servers of one type share that
+  name, so they are shown and set together.
+- The page holds the newest 5000 lines; older ones are only in the log files. Chosen levels are kept in
+  `admin-log-levels.properties` in the data store and applied when the process starts.
+- Servers that run in their own Java process are not covered yet.
+
 ## Ports
 
 A server's own port is one of its settings. More ports are the server's `listeners` setting, shown as a table (Ports) with Add, Edit and Remove: a name, a port, and optionally an address, TLS, the most connections at once, whether the server can run without the port, and how soon to try again. They are saved with the other settings, in the form the server reads (`name=tls,port=8883,secure=true;name=lan,port=2121`), and opened when the server is next started.

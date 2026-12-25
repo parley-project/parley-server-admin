@@ -552,7 +552,7 @@ class WebAppTest {
 		assertEquals(200, page.statusCode());
 		assertTrue(page.body().contains("css/app.css"));
 		assertFalse(page.body().contains("parley-look"), "the look is the one of Parley Mail Admin, in css/app.css");
-		assertEquals(2, page.body().split("<select", -1).length - 1, "two drop downs: the theme and the server to install");
+		assertEquals(4, page.body().split("<select", -1).length - 1, "the drop downs: the theme, the server to install, and the two that filter the logs");
 		assertTrue(page.body().contains("id=\"server\""));
 		assertTrue(page.body().contains("id=\"theme\""));
 		// the users, the user registry and the data store are not this page's to change
@@ -1307,6 +1307,39 @@ class WebAppTest {
 
 		deployedAs(deployed());
 		assertEquals(200, get("/api/setups").statusCode());
+	}
+
+	@Test
+	void theLogsAreReadAndALevelIsSet() throws Exception {
+		assertEquals(201, send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"My sample\",\"settings\":{\"" + ds() + "\":\"sample\"}}").statusCode());
+		assertEquals(409, get("/api/logs/status").statusCode(), "a process started without log control says so");
+		us.bringardner.parley.server.admin.logs.ParleyBackend tool = new us.bringardner.parley.server.admin.logs.ParleyBackend();
+		us.bringardner.parley.server.admin.logs.LogControl control = new us.bringardner.parley.server.admin.logs.LogControl(tool,
+				() -> Map.of("SampleServer", "Sample"), () -> "");
+		control.start();
+		access.logControl = control;
+		try {
+			us.bringardner.parley.logging.ParleyLogger log = new us.bringardner.parley.logging.ParleyLogger("logs.web",
+					System.Logger.Level.WARNING);
+			log.setOut(new java.io.PrintStream(new java.io.ByteArrayOutputStream()));
+			log.log(System.Logger.Level.WARNING, "[Sample-1] something odd");
+			JsonNode status = JSON.readTree(get("/api/logs/status").body());
+			assertEquals("Parley logging", status.get("tool").asText());
+			assertEquals("My sample", status.get("servers").get(0).get("label").asText());
+			JsonNode lines = JSON.readTree(get("/api/logs?after=0&level=&servers=Sample&text=odd").body()).get("lines");
+			assertEquals("[Sample-1] something odd", lines.get(0).get("message").asText());
+			assertEquals(200, send("POST", "/api/logs/level", "{\"server\":\"Sample\",\"level\":\"debug\"}").statusCode());
+			assertEquals("debug", JSON.readTree(get("/api/logs/status").body()).get("servers").get(0).get("level").asText());
+			assertEquals(409, send("POST", "/api/logs/level", "{\"server\":\"Nobody\",\"level\":\"debug\"}").statusCode());
+			access.primaryDomainAdministrator = false;
+			try {
+				assertEquals(403, get("/api/logs/status").statusCode());
+			} finally {
+				access.primaryDomainAdministrator = true;
+			}
+		} finally {
+			control.stop();
+		}
 	}
 
 	@Test

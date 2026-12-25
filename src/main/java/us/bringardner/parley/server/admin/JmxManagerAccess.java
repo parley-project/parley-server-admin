@@ -5,6 +5,8 @@ import java.util.HashMap;
 import java.util.Map;
 
 import javax.management.JMX;
+import javax.management.MBeanServerConnection;
+import javax.management.MalformedObjectNameException;
 import javax.management.ObjectName;
 import javax.management.remote.JMXConnector;
 import javax.management.remote.JMXConnectorFactory;
@@ -14,6 +16,7 @@ import jakarta.servlet.http.HttpSessionBindingEvent;
 import jakarta.servlet.http.HttpSessionBindingListener;
 import us.bringardner.parley.net.server.ServerManagerMBean;
 import us.bringardner.parley.net.server.ServerManagerMain;
+import us.bringardner.parley.server.admin.logs.LogControlMBean;
 
 /**
  * The process that runs the servers, over its JMX connector on this machine's loopback address. A sign in is kept in the
@@ -65,6 +68,24 @@ public class JmxManagerAccess implements ManagerAccess {
 			return ((Link) link).manager;
 		}
 		throw new ManagerException(401, "Sign in with a Parley account that has the admin permission");
+	}
+
+	@Override
+	public LogControlMBean logs(HttpSession session) throws ManagerException {
+		Object link = session.getAttribute(LINK);
+		if (!(link instanceof Link)) {
+			manager(session); // says why
+		}
+		try {
+			MBeanServerConnection server = ((Link) link).connector.getMBeanServerConnection();
+			ObjectName name = new ObjectName(LogControlMBean.OBJECT_NAME);
+			if (!server.isRegistered(name)) {
+				throw new ManagerException(409, NO_LOG_CONTROL);
+			}
+			return JMX.newMBeanProxy(server, name, LogControlMBean.class);
+		} catch (IOException | MalformedObjectNameException e) {
+			throw new ManagerException(503, "The process that runs the servers can't be reached: " + e.getMessage());
+		}
 	}
 
 	@Override

@@ -14,6 +14,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import jakarta.servlet.ServletException;
@@ -35,6 +36,7 @@ import us.bringardner.parley.server.admin.ServerModel;
 import us.bringardner.parley.server.admin.Setup;
 import us.bringardner.parley.server.admin.ManagerLauncher;
 import us.bringardner.parley.server.admin.SetupStore;
+import us.bringardner.parley.server.admin.logs.LogControlMBean;
 
 /**
  * The JSON the page uses, under {@code /api/}. The admin knows nothing about a server except what the process that runs
@@ -87,6 +89,8 @@ import us.bringardner.parley.server.admin.SetupStore;
  * ({@code WebInterface}), 404 when it is not running or has none</li>
  * <li>{@code POST setups/<uuid>/web}, body (sent as JSON) {@code {"method","path","body"}}: a request from that page,
  * answered as the server answers it, or 400 or 409 with {@code {"message"}}</li>
+ * <li>{@code GET logs/status}, {@code GET logs}, {@code POST logs/level}: the servers' logs and levels, for an
+ * administrator of the primary domain</li>
  * </ul>
  * Everything but {@code manager/...} needs a sign in, and answers 401 (sign in) or 503 (the process that checks sign ins can't be
  * reached) with {@code {"message"}} while it can't be used.
@@ -326,6 +330,10 @@ public class ApiServlet extends HttpServlet {
 				groups.add(m);
 			}
 			send(res, 200, Map.of("groups", groups));
+		} else if (p.length == 1 && p[0].equals("logs")) {
+			logLines(req, res);
+		} else if (p.length == 2 && p[0].equals("logs") && p[1].equals("status")) {
+			logStatus(req, res);
 		} else if (p.length == 1 && p[0].equals("java")) {
 			send(res, 200, java(manager(req).javaSettings()));
 		} else if (p.length == 1 && p[0].equals("browse")) {
@@ -355,6 +363,8 @@ public class ApiServlet extends HttpServlet {
 			pageRequest(req, res, p[1]);
 		} else if (p.length == 2 && p[0].equals("tls") && p[1].equals("check")) {
 			checkKeyStore(req, res);
+		} else if (p.length == 2 && p[0].equals("logs") && p[1].equals("level")) {
+			logLevel(req, res);
 		} else if (p.length == 2 && p[0].equals("manager") && p[1].equals("start")) {
 			ManagerLauncher launcher = launcher();
 			if (launcher == null) {
@@ -1260,6 +1270,83 @@ public class ApiServlet extends HttpServlet {
 		}
 		store().setGlobal(shared);
 		send(res, 200, Map.of("ok", true));
+	}
+
+	// ---------------------------------------------------------------- logs
+
+	/** Logs hold what every domain's users did, so they are for an administrator of the primary domain */
+	private LogControlMBean logs(HttpServletRequest req) throws ManagerException {
+		if (!manager(req).isPrimaryDomainAdministrator()) {
+			throw new ManagerException(403, "Only an administrator of the primary domain can see the logs");
+		}
+		return access().logs(req.getSession(true));
+	}
+
+	/**
+	 * {@code GET logs/status}: {@code {"tool","problem","files","last","servers":[{"server","label","ids","level"}],
+	 * "separate":[names]}}. A server is what the log calls it; installed servers of one type share that name, so they are
+	 * one entry. "separate" names the servers that run in their own Java process, which have no logs here.
+	 */
+	private void logStatus(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
+		JsonNode status = JSON.readTree(logs(req).status());
+		Map<String, Map<String, Object>> servers = new LinkedHashMap<>();
+		List<String> separate = new ArrayList<>();
+		for (Setup s : store().list()) {
+			String name = status.path("names").path(s.getKind()).asText("");
+			if (!s.getVm().isEmpty()) {
+				separate.add(s.getName());
+			} else if (!name.isEmpty()) {
+				Map<String, Object> entry = servers.computeIfAbsent(name, n -> {
+					Map<String, Object> m = new LinkedHashMap<>();
+					m.put("server", n);
+					m.put("label", "");
+					m.put("ids", new ArrayList<String>());
+					m.put("level", status.path("levels").path(n).asText(""));
+					return m;
+				});
+				String label = (String) entry.get("label");
+				entry.put("label", label.isEmpty() ? s.getName() : label + ", " + s.getName());
+				@SuppressWarnings("unchecked")
+				List<String> ids = (List<String>) entry.get("ids");
+				ids.add(s.getId());
+			}
+		}
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("tool", status.get("tool"));
+		out.put("problem", status.get("problem"));
+		out.put("files", status.get("files"));
+		out.put("last", status.get("last"));
+		out.put("servers", servers.values());
+		out.put("separate", separate);
+		send(res, 200, out);
+	}
+
+	/** {@code GET logs?after=&level=&servers=&text=}: {@code {"last","lines":[...]}} */
+	private void logLines(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
+		long after = 0;
+		try {
+			after = Long.parseLong(String.valueOf(req.getParameter("after")));
+		} catch (NumberFormatException e) {
+			// none given: from the start
+		}
+		send(res, 200, JSON.readTree(logs(req).lines(after, or(req.getParameter("level")), or(req.getParameter("servers")),
+				or(req.getParameter("text")))));
+	}
+
+	private static String or(String s) {
+		return s == null ? "" : s;
+	}
+
+	/** {@code POST logs/level}, body {@code {"server","level"}}: an empty level goes back to the tool's configuration */
+	private void logLevel(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
+		Map<String, Object> body = body(req);
+		try {
+			logs(req).setLevel(String.valueOf(body.get("server")), String.valueOf(body.getOrDefault("level", "")));
+		} catch (IllegalArgumentException | IllegalStateException e) {
+			send(res, 409, Map.of("message", e.getMessage()));
+			return;
+		}
+		send(res, 200, Map.of());
 	}
 
 	private void servers(HttpServletResponse res, ServerManagerMBean m) throws IOException {

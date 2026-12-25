@@ -19,6 +19,7 @@
 		<a href="#/">Installed servers</a>
 		<a href="#/install">Install a server</a>
 		<a href="#/java">Java</a>
+		<a href="#/logs">Logs</a>
 	</div>
 </nav>
 <div class="main">
@@ -139,6 +140,31 @@
 		<p class="note">Servers with a VM name run in a separate Java virtual machine, one for each name. Choose here which Java and which options they are started with. A change applies the next time that virtual machine starts.</p>
 		<div id="javaForm"></div>
 		<p class="actions"><a class="cancel" href="#/">Back to the list</a></p>
+	</section>
+
+	<!-- the servers' logs, and the level of each -->
+	<section id="logsPage" class="card" hidden>
+		<h2>Logs</h2>
+		<p id="logsNote" class="note"></p>
+		<div id="logsBody" hidden>
+			<div class="dashboardTools logTools">
+				<label for="logServer">Server</label> <select id="logServer"></select>
+				<label for="logShow">Show</label>
+				<select id="logShow">
+					<option value="">Every line</option>
+					<option value="info">Normal and worse</option>
+					<option value="warn">Warnings and errors</option>
+					<option value="error">Errors only</option>
+				</select>
+				<input id="logText" type="search" placeholder="Search" aria-label="Search the lines">
+				<label><input id="logPause" type="checkbox"> Pause</label>
+			</div>
+			<div id="logLines" class="logLines" tabindex="0" aria-label="Log lines"></div>
+			<h3>Level of each server</h3>
+			<p class="note">How much each server writes. A change takes effect at once and is kept for the next start.</p>
+			<div id="logLevels" class="logLevels"></div>
+			<p id="logFiles" class="note"></p>
+		</div>
 	</section>
 
 	<!-- the page an installed server supplies for itself -->

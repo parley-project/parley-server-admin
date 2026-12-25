@@ -121,7 +121,8 @@ public class ManagerLauncher {
 		command.add("-D" + ServerManagerMain.PROPERTY_STARTED_BY + "=" + ServerManager.STARTED_BY_ADMIN);
 		command.add("-cp");
 		command.add(String.join(File.pathSeparator, classPath));
-		command.add(ServerManagerMain.class.getName());
+		// the manager, with control of its logs for the Logs page
+		command.add(us.bringardner.parley.server.admin.logs.AdminManagerMain.class.getName());
 		Process p;
 		try {
 			// what it prints goes where this application's own output goes: it writes no file

@@ -1,5 +1,7 @@
 package us.bringardner.parley.server.admin;
 
+import us.bringardner.parley.server.admin.logs.LogControlMBean;
+
 import java.util.Map;
 
 import jakarta.servlet.http.HttpSession;
@@ -53,6 +55,18 @@ public class LocalManagerAccess implements ManagerAccess {
 			throw new ManagerException(401, "Sign in");
 		}
 		return seen;
+	}
+
+	/** the log control of this "process"; null for one started without */
+	volatile LogControlMBean logControl;
+
+	@Override
+	public LogControlMBean logs(HttpSession session) throws ManagerException {
+		manager(session);
+		if (logControl == null) {
+			throw new ManagerException(409, NO_LOG_CONTROL);
+		}
+		return logControl;
 	}
 
 	@Override
