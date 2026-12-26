@@ -106,7 +106,9 @@ primary domain.
 
 - The administration starts the process with `us.bringardner.parley.server.admin.logs.AdminManagerMain`, which sets up
   the log control and then starts `ServerManagerMain`. **Where a system service starts the process, its start line must
-  name `AdminManagerMain`** and have this application's jars on the class path; otherwise the page says so.
+  name `AdminManagerMain`** and have this application's classes on the class path; otherwise the page says so.
+  The build makes them as `target/parley-server-admin-classes.jar`, beside the war. The class path also needs the three
+  Jackson jars from the war's `WEB-INF/lib` (annotations, core and databind). Use the jar and war of one build.
 - It works with Parley's logger (parley-logging, which the war carries), Logback and Log4j 2. To use Logback or Log4j,
   put it and its `System.Logger` bridge on the process's class path and leave parley-logging off it.
 - A line belongs to a server by its session ID (`[FtpServer-15]`) or its thread's name. Servers of one type share that

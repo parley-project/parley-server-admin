@@ -147,6 +147,10 @@
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-war-plugin</artifactId>
 				<version>3.4.0</version>
+				<configuration>
+					<!-- also the classes as a jar: a system service that starts the process with AdminManagerMain needs them -->
+					<attachClasses>true</attachClasses>
+				</configuration>
 			</plugin>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
