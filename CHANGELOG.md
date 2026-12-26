@@ -2,10 +2,11 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
-### Added (2026-12-26: a new VM name on the Java page)
+### Changed (2026-12-26: a VM name is created on the Java page first)
 
-- A VM name can be added on the Java page, with its Java and options, before any server uses it. A server's
-  VM name box offers those names too.
+- A VM name is created on the Java page, with its Java and options or with neither, and can be removed there when no
+  server uses it. A server's page offers the created names, or none; a name that wasn't created is refused. The
+  created names are kept in `vm-names.txt`; names servers already have count as created.
 
 ### Changed (2026-12-26: the admin keeps what it has read)
 

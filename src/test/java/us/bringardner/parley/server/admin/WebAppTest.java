@@ -405,7 +405,19 @@ class WebAppTest {
 		assertEquals(422, bad.statusCode(), bad.body());
 		assertEquals("vm", JSON.readTree(bad.body()).get("problems").get(0).get("key").asText());
 
+		// a name is created on the Java page before a server can have it
+		Response early = send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"one\",\"vm\":\"mail\"," + settings + "}");
+		assertEquals(422, early.statusCode(), early.body());
+		assertEquals("vm", JSON.readTree(early.body()).get("problems").get(0).get("key").asText());
+		assertEquals(200, send("PUT", "/api/java", "{\"vm\":\"mail\",\"java\":\"\",\"options\":\"\"}").statusCode());
+		assertEquals("mail", JSON.readTree(get("/api/java").body()).get("vms").get(0).get("name").asText());
+
 		String id = idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"one\",\"vm\":\"mail\"," + settings + "}"));
+		assertEquals("one", JSON.readTree(get("/api/java").body()).get("vms").get(0).get("servers").get(0).asText());
+		assertEquals(409, send("DELETE", "/api/java/mail", "").statusCode(), "a server uses it");
+		assertEquals(200, send("PUT", "/api/java", "{\"vm\":\"spare\",\"java\":\"\",\"options\":\"\"}").statusCode());
+		assertEquals(204, send("DELETE", "/api/java/spare", "").statusCode());
+		assertEquals(404, send("DELETE", "/api/java/spare", "").statusCode());
 		assertEquals("mail", manager.setup(id).getVmName());
 		assertEquals("mail", JSON.readTree(get("/api/setups/" + id).body()).get("vm").asText());
 		assertEquals("mail", JSON.readTree(get("/api/setups").body()).get("setups").get(0).get("vm").asText());
@@ -419,6 +431,7 @@ class WebAppTest {
 
 	@Test
 	void theJavaPageShowsAndKeepsWhichJavaAndOptions() throws Exception {
+		assertEquals(200, send("PUT", "/api/java", "{\"vm\":\"mail\",\"java\":\"\",\"options\":\"\"}").statusCode());
 		idOf(send("POST", "/api/setups", "{\"kind\":\"SampleServer\",\"name\":\"one\",\"vm\":\"mail\",\"settings\":{\"" + ds() + "\":\"sample\"}}"));
 		assertEquals(200, send("PUT", "/api/java", "{\"vm\":\"\",\"java\":\"\",\"options\":\"-Xmx256m\"}").statusCode());
 		Response saved = send("PUT", "/api/java", "{\"vm\":\"mail\",\"java\":\"\",\"options\":\"-Xss1m\"}");

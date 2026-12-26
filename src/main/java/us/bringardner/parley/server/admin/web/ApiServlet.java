@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -335,7 +336,7 @@ public class ApiServlet extends HttpServlet {
 		} else if (p.length == 2 && p[0].equals("logs") && p[1].equals("status")) {
 			logStatus(req, res);
 		} else if (p.length == 1 && p[0].equals("java")) {
-			send(res, 200, java(manager(req).javaSettings()));
+			send(res, 200, java(manager(req).javaSettings(), store()));
 		} else if (p.length == 1 && p[0].equals("browse")) {
 			browse(req, res);
 		} else if (p.length == 1 && p[0].equals("global")) {
@@ -413,6 +414,7 @@ public class ApiServlet extends HttpServlet {
 			String vm = text(body.get("vm")).trim();
 			List<Map<String, String>> problems = new ArrayList<>(setupProblems(e, name, "", groupId, values));
 			problems.addAll(vmProblems(vm));
+			problems.addAll(notCreated(m, vm));
 			if (!problems.isEmpty()) {
 				send(res, 422, Map.of("problems", problems));
 				return;
@@ -471,7 +473,20 @@ public class ApiServlet extends HttpServlet {
 	@Override
 	protected void doDelete(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
 		String[] p = path(req);
-		if (p.length == 2 && p[0].equals("setups")) {
+		if (p.length == 2 && p[0].equals("java")) {
+			ServerManagerMBean m = manager(req);
+			if (!vmNames(m).contains(p[1])) {
+				res.sendError(404);
+				return;
+			}
+			List<String> users = serversOf(store(), p[1]);
+			if (!users.isEmpty()) {
+				send(res, 409, Map.of("message", "Servers still use it: " + String.join(", ", users)));
+				return;
+			}
+			m.setJavaSettings(p[1], "", "");
+			store().setVmName(p[1], false);
+		} else if (p.length == 2 && p[0].equals("setups")) {
 			if (store().get(p[1]) == null) {
 				res.sendError(404);
 				return;
@@ -524,7 +539,10 @@ public class ApiServlet extends HttpServlet {
 				}
 			}
 			if (problems.isEmpty()) {
-				send(res, 200, java(manager(req).javaSettings()));
+				if (!vm.isEmpty()) {
+					store().setVmName(vm, true);
+				}
+				send(res, 200, java(manager(req).javaSettings(), store()));
 			} else {
 				send(res, 422, Map.of("problems", problems));
 			}
@@ -550,6 +568,9 @@ public class ApiServlet extends HttpServlet {
 			String vm = body.containsKey("vm") ? text(body.get("vm")).trim() : current.getVm();
 			List<Map<String, String>> problems = new ArrayList<>(setupProblems(e, name, current.getId(), groupId, values));
 			problems.addAll(vmProblems(vm));
+			if (!vm.equals(current.getVm())) {
+				problems.addAll(notCreated(m, vm));
+			}
 			if (!problems.isEmpty()) {
 				send(res, 422, Map.of("problems", problems));
 				return;
@@ -662,7 +683,34 @@ public class ApiServlet extends HttpServlet {
 				: List.of(Map.of("key", "vm", "message", "The VM name is letters, digits, - and _, at most 50 of them."));
 	}
 
-	private static Map<String, Object> java(ServerManagerMBean.JavaInfo info) {
+	/** the VM names there are: created ones, those with Java settings and those a server has */
+	private Set<String> vmNames(ServerManagerMBean m) {
+		Set<String> ret = new LinkedHashSet<>(store().listVmNames());
+		m.javaSettings().getVms().forEach(v -> ret.add(v.getName()));
+		for (Setup s : store().list()) {
+			if (!s.getVm().isEmpty()) {
+				ret.add(s.getVm());
+			}
+		}
+		return ret;
+	}
+
+	private List<Map<String, String>> notCreated(ServerManagerMBean m, String vm) {
+		return vm.isEmpty() || !vmProblems(vm).isEmpty() || vmNames(m).contains(vm) ? List.of()
+				: List.of(Map.of("key", "vm", "message", "Create this VM name on the Java page first."));
+	}
+
+	private static List<String> serversOf(SetupStore store, String vm) {
+		List<String> ret = new ArrayList<>();
+		for (Setup s : store.list()) {
+			if (s.getVm().equals(vm)) {
+				ret.add(s.getName());
+			}
+		}
+		return ret;
+	}
+
+	private static Map<String, Object> java(ServerManagerMBean.JavaInfo info, SetupStore store) {
 		Map<String, Object> ret = new LinkedHashMap<>();
 		ret.put("managerJava", info.getManagerJava());
 		ret.put("javaFolders", info.getJavaFolders());
@@ -676,6 +724,20 @@ public class ApiServlet extends HttpServlet {
 			m.put("options", v.getOptions());
 			m.put("command", v.getCommand());
 			m.put("running", v.isRunning());
+			m.put("servers", serversOf(store, v.getName()));
+			vms.add(m);
+		}
+		// created names the process has nothing about: no Java or options of their own, and no server yet
+		Set<String> names = new LinkedHashSet<>(store.listVmNames());
+		info.getVms().forEach(v -> names.remove(v.getName()));
+		for (String name : names) {
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("name", name);
+			m.put("java", "");
+			m.put("options", "");
+			m.put("command", List.of());
+			m.put("running", false);
+			m.put("servers", serversOf(store, name));
 			vms.add(m);
 		}
 		ret.put("vms", vms);

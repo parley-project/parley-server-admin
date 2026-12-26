@@ -42,6 +42,9 @@ public class SetupStore {
 	/** The name of the file that holds the global settings: the ones every installed server gets, by bare key */
 	public static final String GLOBAL = "global.properties";
 
+	/** The name of the file that lists the VM names a person has created, one on each line */
+	public static final String VM_NAMES = "vm-names.txt";
+
 	/** The name of the file that lists the admin requests a person has hidden, one line {@code uuid,request id} for each */
 	public static final String HIDDEN = "hidden-requests.txt";
 
@@ -223,6 +226,33 @@ public class SetupStore {
 					return;
 				}
 			}
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
+	/** @return the VM names a person has created, in the order they were created */
+	public synchronized List<String> listVmNames() {
+		try {
+			return readLines(VM_NAMES);
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
+	/** Keep a created VM name, or forget it */
+	public synchronized void setVmName(String name, boolean created) {
+		try {
+			List<String> names = readLines(VM_NAMES);
+			if (created == names.contains(name)) {
+				return;
+			}
+			if (created) {
+				names.add(name);
+			} else {
+				names.remove(name);
+			}
+			writeLines(VM_NAMES, "# VM names", names);
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}
