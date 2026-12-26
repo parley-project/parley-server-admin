@@ -37,6 +37,17 @@ public class ServerLevels {
 		names = serverNames.stream().filter(n -> n != null && !n.isEmpty()).toArray(String[]::new);
 	}
 
+	/** @return the names the servers give themselves */
+	public java.util.List<String> names() {
+		return java.util.Arrays.asList(names);
+	}
+
+	/** Have exactly these chosen levels */
+	public void replace(Map<String, Level> levels) {
+		chosen.keySet().retainAll(levels.keySet());
+		chosen.putAll(levels);
+	}
+
 	/**
 	 * @param server a server's name
 	 * @param level  its level, or null to leave it to the tool's configuration

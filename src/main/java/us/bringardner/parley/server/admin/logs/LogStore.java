@@ -60,6 +60,17 @@ public class LogStore {
 	}
 
 	public void add(long time, Level level, String server, String logger, String thread, String message, Throwable error) {
+		String trace = null;
+		if (error != null) {
+			StringWriter w = new StringWriter();
+			error.printStackTrace(new PrintWriter(w));
+			trace = w.toString();
+		}
+		addTraced(time, level, server, logger, thread, message, trace);
+	}
+
+	/** As {@link #add}, with the stack trace already written out; null when there is none */
+	public void addTraced(long time, Level level, String server, String logger, String thread, String message, String trace) {
 		Line l = new Line();
 		l.time = time;
 		l.severity = level.getSeverity();
@@ -68,10 +79,8 @@ public class LogStore {
 		l.logger = logger == null ? "" : logger;
 		l.thread = thread == null ? "" : thread;
 		l.message = cut(message == null ? "" : message);
-		if (error != null) {
-			StringWriter w = new StringWriter();
-			error.printStackTrace(new PrintWriter(w));
-			l.error = cut(w.toString());
+		if (trace != null) {
+			l.error = cut(trace);
 		}
 		synchronized (lines) {
 			l.seq = ++seq;

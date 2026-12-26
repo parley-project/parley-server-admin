@@ -5,7 +5,7 @@
 ### Added (2026-12-25: logs)
 
 - **A Logs page**: the servers' newest lines, filtered by server, level or text, and a level for each server, with
-  Parley's logger, Logback or Log4j. See Logs in the README, including what a system service's start line needs.
+  Parley's logger, Logback or Log4j, including servers that run in their own Java process. See Logs in the README, including what a system service's start line needs.
 - The war now carries parley-logging.
 
 ### Added (2026-12-25: admin requests on the dashboard)

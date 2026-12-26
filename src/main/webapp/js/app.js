@@ -1925,8 +1925,8 @@
 			}
 			var notes = [];
 			if (d.problem) { notes.push(d.problem); }
-			if (d.separate.length) {
-				notes.push('Logs are not available yet for servers that run in their own Java process: ' + d.separate.join(', ') + '.');
+			if (d.missing) {
+				notes.push('Some servers that run in their own Java process are not sending their logs. Stop all the servers that share a VM name, then start them again.');
 			}
 			$('logsNote').textContent = notes.join(' ');
 			$('logsBody').hidden = false;

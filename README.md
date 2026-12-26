@@ -113,7 +113,10 @@ primary domain.
   name, so they are shown and set together.
 - The page holds the newest 5000 lines; older ones are only in the log files. Chosen levels are kept in
   `admin-log-levels.properties` in the data store and applied when the process starts.
-- Servers that run in their own Java process are not covered yet.
+- A server with a VM name runs in its own Java process. `AdminManagerMain` adds a Java agent to the Java options of
+  every such process (`parley.manager.javaOptions`, after any value you gave), which sends its lines to the process that
+  runs the servers over the loopback address. The agent's two files are in the temporary folder; its secret can be read
+  by the account that runs the servers only.
 
 ## Ports
 

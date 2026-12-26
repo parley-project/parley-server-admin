@@ -1284,18 +1284,15 @@ public class ApiServlet extends HttpServlet {
 
 	/**
 	 * {@code GET logs/status}: {@code {"tool","problem","files","last","servers":[{"server","label","ids","level"}],
-	 * "separate":[names]}}. A server is what the log calls it; installed servers of one type share that name, so they are
-	 * one entry. "separate" names the servers that run in their own Java process, which have no logs here.
+	 * "missing"}}. A server is what the log calls it; installed servers of one type share that name, so they are
+	 * one entry. "missing" counts the running Java processes of servers that are not sending their lines.
 	 */
 	private void logStatus(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
 		JsonNode status = JSON.readTree(logs(req).status());
 		Map<String, Map<String, Object>> servers = new LinkedHashMap<>();
-		List<String> separate = new ArrayList<>();
 		for (Setup s : store().list()) {
 			String name = status.path("names").path(s.getKind()).asText("");
-			if (!s.getVm().isEmpty()) {
-				separate.add(s.getName());
-			} else if (!name.isEmpty()) {
+			if (!name.isEmpty()) {
 				Map<String, Object> entry = servers.computeIfAbsent(name, n -> {
 					Map<String, Object> m = new LinkedHashMap<>();
 					m.put("server", n);
@@ -1317,7 +1314,9 @@ public class ApiServlet extends HttpServlet {
 		out.put("files", status.get("files"));
 		out.put("last", status.get("last"));
 		out.put("servers", servers.values());
-		out.put("separate", separate);
+		// every separate Java process that runs should be sending its lines
+		long running = manager(req).javaSettings().getVms().stream().filter(ServerManagerMBean.VmInfo::isRunning).count();
+		out.put("missing", Math.max(0, running - status.path("processes").asLong()));
 		send(res, 200, out);
 	}
 

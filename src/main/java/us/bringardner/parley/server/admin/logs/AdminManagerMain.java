@@ -17,13 +17,19 @@
  */
 package us.bringardner.parley.server.admin.logs;
 
+import java.io.IOException;
+import java.io.InputStreamReader;
 import java.lang.management.ManagementFactory;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Properties;
 
 import javax.management.ObjectName;
 import javax.management.StandardMBean;
 
+import us.bringardner.parley.files.FileSource;
+import us.bringardner.parley.net.server.ServerMain;
 import us.bringardner.parley.net.server.ServerManager;
 import us.bringardner.parley.net.server.ServerManagerMain;
 
@@ -50,11 +56,43 @@ public class AdminManagerMain {
 			control.start();
 			ManagementFactory.getPlatformMBeanServer().registerMBean(new StandardMBean(control, LogControlMBean.class),
 					new ObjectName(LogControlMBean.OBJECT_NAME));
+			followOtherProcesses(control);
 			loadWhenKnown(control);
 		} catch (Exception | LinkageError e) {
 			// the servers run without it
 			System.err.println("The Logs page is not available: " + e);
 		}
+	}
+
+	/**
+	 * Servers with a VM name run in their own Java process: give each one the agent that sends its lines here, through the
+	 * manager's setting for the Java options of every such process. A value a deployer gave that setting is kept.
+	 */
+	private static void followOtherProcesses(LogControl control) {
+		try {
+			String given = System.getProperty(ServerManagerMain.PROPERTY_JAVA_OPTIONS);
+			if (given == null) {
+				// ServerManagerMain reads its settings file later, and only for what is not set by then
+				given = fromSettingsFile(ServerManagerMain.PROPERTY_JAVA_OPTIONS);
+			}
+			String agent = '"' + control.startHub().javaOption() + '"';
+			System.setProperty(ServerManagerMain.PROPERTY_JAVA_OPTIONS,
+					given.trim().isEmpty() ? agent : given + " " + agent);
+		} catch (IOException | RuntimeException e) {
+			System.err.println("Servers in their own Java process won't be on the Logs page: " + e);
+		}
+	}
+
+	private static String fromSettingsFile(String name) throws IOException {
+		FileSource file = ServerMain.confDir().getChild(ServerManagerMain.SETTINGS_FILE);
+		if (!file.exists()) {
+			return "";
+		}
+		Properties p = new Properties();
+		try (InputStreamReader in = new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8)) {
+			p.load(in);
+		}
+		return p.getProperty(name, "");
 	}
 
 	/**

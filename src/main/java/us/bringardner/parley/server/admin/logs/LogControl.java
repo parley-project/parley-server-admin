@@ -56,6 +56,7 @@ public class LogControl implements LogControlMBean {
 	private Map<String, String> names;
 	private boolean loaded;
 	private volatile String problem;
+	private volatile LogHub hub;
 
 	/**
 	 * @param backend     the logging tool; null when it is one that can't be managed
@@ -79,9 +80,39 @@ public class LogControl implements LogControlMBean {
 		}
 	}
 
+	/**
+	 * Also take the lines of servers that run in their own Java process
+	 *
+	 * @return where they send them; its {@link LogHub#javaOption()} is to be given to each such process
+	 */
+	public LogHub startHub() throws IOException {
+		LogHub ret = new LogHub(this);
+		ret.start();
+		hub = ret;
+		return ret;
+	}
+
 	public void stop() {
+		if (hub != null) {
+			hub.close();
+		}
 		if (backend != null) {
 			backend.detach();
+		}
+	}
+
+	ServerLevels levels() {
+		return levels;
+	}
+
+	/** A line from another process */
+	void add(long time, Level level, String logger, String thread, String message, String trace) {
+		store.addTraced(time, level, levels.serverOf(thread, message), logger, thread, message, trace);
+	}
+
+	private void tellProcesses() {
+		if (hub != null) {
+			hub.sendLevels();
 		}
 	}
 
@@ -123,6 +154,7 @@ public class LogControl implements LogControlMBean {
 				}
 			}
 			loaded = true;
+			tellProcesses();
 		} catch (IOException | RuntimeException e) {
 			problem = "The saved log levels can't be read: " + e.getMessage();
 		}
@@ -157,7 +189,12 @@ public class LogControl implements LogControlMBean {
 		Map<String, Object> ret = new LinkedHashMap<>();
 		ret.put("tool", backend == null ? null : backend.toolName());
 		ret.put("problem", problem);
-		ret.put("files", backend == null ? List.of() : backend.files());
+		Set<String> files = new java.util.LinkedHashSet<>(backend == null ? List.of() : backend.files());
+		if (hub != null) {
+			files.addAll(hub.files());
+		}
+		ret.put("files", files);
+		ret.put("processes", hub == null ? 0 : hub.processes());
 		ret.put("last", store.lastSeq());
 		ret.put("names", names);
 		Map<String, String> chosen = new LinkedHashMap<>();
@@ -190,6 +227,7 @@ public class LogControl implements LogControlMBean {
 			throw new IllegalArgumentException("There is no such level");
 		}
 		levels.set(server, chosen);
+		tellProcesses();
 		save();
 	}
 
