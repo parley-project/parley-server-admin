@@ -2,6 +2,11 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Added (2026-12-26: a new VM name on the Java page)
+
+- A VM name can be added on the Java page, with its Java and options, before any server uses it. A server's
+  VM name box offers those names too.
+
 ### Changed (2026-12-26: the admin keeps what it has read)
 
 - Each of the admin's own files is read from the data store once, then kept and updated as it is saved. A file changed by

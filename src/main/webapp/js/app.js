@@ -803,11 +803,16 @@
 		input.setAttribute('list', 'vmNames');
 		var list = make('datalist');
 		list.id = 'vmNames';
+		// the names servers have, and those given settings on the Java page
+		var seen = {};
+		function offer(name) {
+			if (name && !seen[name]) { seen[name] = true; list.appendChild(new Option(name, name)); }
+		}
 		api('GET', 'setups').then(function (r) {
-			var seen = {};
-			((r.data && r.data.setups) || []).forEach(function (s) {
-				if (s.vm && !seen[s.vm]) { seen[s.vm] = true; list.appendChild(new Option(s.vm, s.vm)); }
-			});
+			((r.data && r.data.setups) || []).forEach(function (s) { offer(s.vm); });
+		});
+		api('GET', 'java').then(function (r) {
+			((r.data && r.data.vms) || []).forEach(function (v) { offer(v.name); });
 		});
 		var bad = make('p', '', 'field-problem');
 		bad.hidden = true;
@@ -1781,7 +1786,7 @@
 		var shared = name === '';
 		var box = make('div', null, 'settingBox javaBox');
 		box.appendChild(make('h3', shared ? 'Every VM name' : 'VM name ' + name));
-		if (vm) { box.appendChild(make('p', vm.running ? 'Running now' : 'Not running', 'note')); }
+		if (vm) { box.appendChild(make('p', vm.added ? 'New: kept when saved with a Java or options' : vm.running ? 'Running now' : 'Not running', 'note')); }
 		var id = 'java-' + (name || 'shared');
 
 		var javaWrap = make('div', null, 'setting');
@@ -1868,7 +1873,7 @@
 			: 'Added after the options of every VM name, so an option given in both takes this value.', 'help'));
 		box.appendChild(optionsWrap);
 
-		if (vm) {
+		if (vm && vm.command.length) {
 			box.appendChild(make('p', 'Command line', 'note'));
 			box.appendChild(make('pre', vm.command.join(' '), 'command'));
 		}
@@ -1879,6 +1884,11 @@
 			problem('');
 			javaBad.hidden = true;
 			optionsBad.hidden = true;
+			if (vm && vm.added && !java.value.trim() && !options.value.trim()) {
+				optionsBad.textContent = 'Give a Java or options. A name with neither is kept only once a server uses it.';
+				optionsBad.hidden = false;
+				return;
+			}
 			save.disabled = true;
 			api('PUT', 'java', { vm: name, java: java.value.trim(), options: options.value.trim() }).then(function (r) {
 				save.disabled = false;
@@ -1900,7 +1910,49 @@
 		box.textContent = '';
 		box.appendChild(javaBox(data, '', null));
 		data.vms.forEach(function (vm) { box.appendChild(javaBox(data, vm.name, vm)); });
-		if (!data.vms.length) { box.appendChild(make('p', 'No server has a VM name yet. Give one on a server\u2019s page.', 'note')); }
+		if (!data.vms.length) { box.appendChild(make('p', 'No VM name yet. Add one here, or type one on a server\u2019s page.', 'note')); }
+		box.appendChild(newVmName(data));
+	}
+
+	// A VM name can be set up before any server uses it
+	function newVmName(data) {
+		var wrap = make('div', null, 'setting');
+		var label = make('label', 'New VM name');
+		label.setAttribute('for', 'newVmName');
+		var row = make('div', null, 'groupRow');
+		var input = make('input');
+		input.type = 'text';
+		input.id = 'newVmName';
+		input.autocomplete = 'off';
+		input.maxLength = 50;
+		var add = make('button', 'Add');
+		add.type = 'button';
+		var bad = make('p', '', 'field-problem');
+		bad.hidden = true;
+		var added = [];
+		function addName() {
+			var name = input.value.trim();
+			var used = added.indexOf(name) >= 0 || data.vms.some(function (v) { return v.name === name; });
+			bad.textContent = !/^[A-Za-z0-9_-]{1,50}$/.test(name) ? 'The VM name is letters, digits, - and _.'
+				: used ? 'That name is already here.' : '';
+			bad.hidden = !bad.textContent;
+			if (!bad.hidden) { return; }
+			added.push(name);
+			var box = javaBox(data, name, { java: '', options: '', command: [], running: false, added: true });
+			wrap.parentNode.insertBefore(box, wrap);
+			input.value = '';
+			box.querySelector('input').focus();
+		}
+		add.addEventListener('click', addName);
+		input.addEventListener('keydown', function (e) {
+			if (e.key === 'Enter') { e.preventDefault(); addName(); }
+		});
+		row.appendChild(input);
+		row.appendChild(add);
+		wrap.appendChild(label);
+		wrap.appendChild(row);
+		wrap.appendChild(bad);
+		return wrap;
 	}
 
 	function javaPage() {
