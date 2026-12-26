@@ -17,6 +17,9 @@ import java.util.List;
 import java.util.Map;
 
 import us.bringardner.parley.server.admin.web.AdminFiles;
+import us.bringardner.parley.server.admin.web.AdminUsers;
+import org.junit.jupiter.api.io.TempDir;
+import java.nio.file.Path;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.AfterEach;
@@ -1497,5 +1500,36 @@ class WebAppTest {
 		assertEquals(404, get("/api/registries").statusCode());
 		assertEquals(404, send("POST", "/api/manager/data-store", "{}").statusCode());
 		assertEquals(404, send("POST", "/api/manager/first-administrator", "{}").statusCode());
+	}
+
+	@Test
+	void domainsAndUsersAreForASignedInPrimaryDomainAdministrator(@TempDir Path folder) throws Exception {
+		Path users = folder.resolve("users.txt");
+		Files.write(users, List.of("domain: example.com , primary=true", "alice@example.com , secret-word-1 , ADMIN"));
+		server.getContext().getServletContext().setAttribute(DeploySettings.ATTRIBUTE,
+				new DeploySettings(base.getChild("deployed-store").getAbsolutePath(), Map.of(DeploySettings.REGISTRY,
+						"us.bringardner.parley.net.server.FileUserRegistry", DeploySettings.REGISTRY + ".file", users.toString())));
+		String before = System.getProperty(DeploySettings.REGISTRY + ".file");
+		assertEquals(200, get("/parley-users/index.html").statusCode());
+		assertEquals(401, get("/parley-users/api/session").statusCode());
+		get("/api/groups"); // gives the session
+		try {
+			access.dataStore = base.getChild("deployed-store").getAbsolutePath();
+			access.registryValues = Map.of(DeploySettings.REGISTRY, "us.bringardner.parley.net.server.FileUserRegistry");
+			Response session = get("/parley-users/api/session");
+			assertEquals(200, session.statusCode(), session.body());
+			assertTrue(session.body().contains("alice@example.com"), session.body());
+			Response domains = get("/parley-users/api/domains");
+			assertTrue(domains.body().contains("example.com"), domains.body());
+			access.primaryDomainAdministrator = false;
+			assertEquals(403, get("/parley-users/api/session").statusCode());
+		} finally {
+			access.primaryDomainAdministrator = true;
+			((AdminUsers) server.getContext().getServletContext().getAttribute(AdminUsers.ATTRIBUTE)).close();
+			if (before == null) {
+				System.clearProperty(DeploySettings.REGISTRY + ".file");
+				System.clearProperty(DeploySettings.REGISTRY);
+			}
+		}
 	}
 }

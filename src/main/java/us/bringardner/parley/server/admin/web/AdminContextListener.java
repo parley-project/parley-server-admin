@@ -37,6 +37,15 @@ public class AdminContextListener implements ServletContextListener {
 					settings, system, ManagerLauncher.classPathOf(real, getClass().getClassLoader())));
 		}
 		AdminFiles.install(context);
+		AdminUsers.install(context);
 		// the place that keeps what is installed is opened when it is first used (see ApiServlet)
+	}
+
+	@Override
+	public void contextDestroyed(ServletContextEvent event) {
+		Object users = event.getServletContext().getAttribute(AdminUsers.ATTRIBUTE);
+		if (users instanceof AdminUsers) {
+			((AdminUsers) users).close();
+		}
 	}
 }

@@ -1,7 +1,9 @@
 package us.bringardner.parley.server.admin;
 
+import java.io.File;
 import java.io.IOException;
 import java.net.JarURLConnection;
+import java.net.URISyntaxException;
 import java.net.URL;
 
 import org.apache.catalina.Context;
@@ -40,16 +42,29 @@ public final class DevServer {
 		// so the one that has the look (parley-brand) is added by hand.
 		WebResourceRoot resources = new StandardRoot(context);
 		resources.createWebResourceSet(WebResourceRoot.ResourceSetType.PRE, "/", webapp.getAbsolutePath(), null, "/");
-		try {
-			URL look = DevServer.class.getClassLoader().getResource("META-INF/resources/parley-look/look.css");
-			if (look != null) {
-				URL jar = ((JarURLConnection) look.openConnection()).getJarFileURL();
-				resources.createWebResourceSet(WebResourceRoot.ResourceSetType.RESOURCE_JAR, "/", jar, "/META-INF/resources");
-			}
-		} catch (IOException e) {
-			throw new IllegalStateException("Can't find the Parley look on the class path", e);
+		for (String file : new String[] { "parley-look/look.css", "parley-users/index.html" }) {
+			addPages(resources, file);
 		}
 		context.setResources(resources);
+	}
+
+	/** The META-INF/resources of the jar, or folder of classes, that has the file */
+	private static void addPages(WebResourceRoot resources, String file) {
+		URL found = DevServer.class.getClassLoader().getResource("META-INF/resources/" + file);
+		if (found == null) {
+			return;
+		}
+		try {
+			if ("jar".equals(found.getProtocol())) {
+				URL jar = ((JarURLConnection) found.openConnection()).getJarFileURL();
+				resources.createWebResourceSet(WebResourceRoot.ResourceSetType.RESOURCE_JAR, "/", jar, "/META-INF/resources");
+			} else {
+				File folder = new File(found.toURI()).getParentFile().getParentFile();
+				resources.createWebResourceSet(WebResourceRoot.ResourceSetType.RESOURCE_JAR, "/", folder.getAbsolutePath(), null, "/");
+			}
+		} catch (IOException | URISyntaxException e) {
+			throw new IllegalStateException("Can't read the pages of " + file + " on the class path", e);
+		}
 	}
 
 	public void start() throws LifecycleException {

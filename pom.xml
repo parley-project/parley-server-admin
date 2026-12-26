@@ -56,6 +56,12 @@
 			<artifactId>parley-files-viewer-web</artifactId>
 			<version>${project.version}</version>
 		</dependency>
+		<!-- Domains, users and aliases, for the administrators of the primary domain (see AdminUsers) -->
+		<dependency>
+			<groupId>us.bringardner.parley</groupId>
+			<artifactId>parley-users-web</artifactId>
+			<version>${project.version}</version>
+		</dependency>
 		<!-- AbstractNetServer, the type of every server the admin installs; the server jars are added to the war (or to its
 		     plugin folder), not named here -->
 		<dependency>
