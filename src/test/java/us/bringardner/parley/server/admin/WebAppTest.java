@@ -22,6 +22,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Tag;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -32,6 +33,7 @@ import us.bringardner.parley.irc.server.IrcServer;
 import us.bringardner.parley.net.server.ServerManager;
 
 /** The web application in an embedded Tomcat: the page, the look and the logo it uses, and the list of servers. */
+@Tag("smoke")
 class WebAppTest {
 
 	private static final String PATH = "/parley-server-admin";
