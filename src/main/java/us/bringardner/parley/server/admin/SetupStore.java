@@ -10,13 +10,13 @@ import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import us.bringardner.parley.files.FileSource;
 
@@ -85,14 +85,12 @@ public class SetupStore {
 
 	private final FileSource folder;
 
-	/** What this thread has read since {@link #readOnce()}, by file name; no value when it is not reading once */
-	private final ThreadLocal<Map<String, Optional<byte[]>>> alreadyRead = new ThreadLocal<>();
-
-	/** Ends what {@link #readOnce()} started */
-	public interface ReadOnce extends AutoCloseable {
-		@Override
-		void close();
-	}
+	/**
+	 * What each file holds, once read or written (empty: there is no such file). This store is the only writer of its
+	 * files, so it reads each one once and then keeps it up to date; a file changed by anything else is seen when the
+	 * application starts again.
+	 */
+	private final Map<String, Optional<byte[]>> kept = new ConcurrentHashMap<>();
 
 	/**
 	 * @param folder where the admin keeps its files; made when the first server is installed
@@ -101,23 +99,9 @@ public class SetupStore {
 		this.folder = folder;
 	}
 
-	/**
-	 * Until the result is closed, this thread reads each file from the folder only once. For answering one request that
-	 * asks for the same things many times: a change made elsewhere is seen by the next request. What this store writes or
-	 * removes is read again.
-	 */
-	public ReadOnce readOnce() {
-		if (alreadyRead.get() != null) {
-			return () -> { }; // the outer one ends it
-		}
-		alreadyRead.set(new HashMap<>());
-		return alreadyRead::remove;
-	}
-
 	/** @return what the file holds, null when there is none */
 	private byte[] read(String name) throws IOException {
-		Map<String, Optional<byte[]>> kept = alreadyRead.get();
-		Optional<byte[]> ret = kept == null ? null : kept.get(name);
+		Optional<byte[]> ret = kept.get(name);
 		if (ret == null) {
 			ret = Optional.empty();
 			FileSource file = folder.getChild(name);
@@ -126,18 +110,9 @@ public class SetupStore {
 					ret = Optional.of(in.readAllBytes());
 				}
 			}
-			if (kept != null) {
-				kept.put(name, ret);
-			}
+			kept.put(name, ret);
 		}
 		return ret.orElse(null);
-	}
-
-	private void forget(String name) {
-		Map<String, Optional<byte[]>> kept = alreadyRead.get();
-		if (kept != null) {
-			kept.remove(name);
-		}
 	}
 
 	/** @return where the files are kept, for showing to the administrator */
@@ -327,10 +302,11 @@ public class SetupStore {
 
 	private void removeValues(String fileName) throws IOException {
 		FileSource file = folder.getChild(fileName);
+		kept.remove(fileName); // read again if this fails
 		if (file.exists() && !file.delete()) {
 			throw new IOException("Can't delete " + file);
 		}
-		forget(fileName);
+		kept.put(fileName, Optional.empty());
 	}
 
 	/**
@@ -603,6 +579,8 @@ public class SetupStore {
 			throw new IOException("Can't make " + folder);
 		}
 		FileSource temp = folder.getChild("." + file.getName() + ".new");
+		String name = file.getName();
+		kept.remove(name); // read again if this fails
 		try (OutputStream out = temp.getOutputStream()) {
 			out.write(bytes);
 		}
@@ -610,6 +588,6 @@ public class SetupStore {
 			temp.delete();
 			throw new IOException("Can't replace " + file);
 		}
-		forget(file.getName());
+		kept.put(name, Optional.of(bytes));
 	}
 }

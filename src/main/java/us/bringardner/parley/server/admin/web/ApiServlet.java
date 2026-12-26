@@ -285,57 +285,51 @@ public class ApiServlet extends HttpServlet {
 		} else if (p.length == 4 && p[0].equals("setups") && p[2].equals("web")) {
 			pageFile(req, res, p[1], p[3]);
 		} else if (p.length == 1 && p[0].equals("requests")) {
-			try (SetupStore.ReadOnce once = store().readOnce()) {
-				requests(req, res);
-			}
+			requests(req, res);
 		} else if (p.length == 1 && p[0].equals("setups")) {
-			try (SetupStore.ReadOnce once = store().readOnce()) {
-				// what is installed is known without the process; its state only while it can be reached
-				Map<String, SetupInfo> states = states(req);
-				List<Map<String, Object>> setups = new ArrayList<>();
-				for (Setup s : store().list()) {
-					Map<String, Object> m = new LinkedHashMap<>();
-					Group g = store().getGroup(s.getGroup());
-					m.put("id", s.getId());
-					m.put("kind", s.getKind());
-					m.put("name", s.getName());
-					m.put("vm", s.getVm());
-					m.put("group", g == null ? "" : g.getId());
-					m.put("groupName", g == null ? "" : g.getName());
-					SetupInfo info = states.get(s.getId());
-					if (info != null) {
-						m.put("state", info.getState());
-						m.put("on", info.isOn());
-						m.put("restartNeeded", info.isRestartNeeded());
-						m.put("connections", info.getConnections());
-						m.put("error", info.getError());
-					}
-					m.put("ports", portsOf(req, s));
-					setups.add(m);
+			// what is installed is known without the process; its state only while it can be reached
+			Map<String, SetupInfo> states = states(req);
+			List<Map<String, Object>> setups = new ArrayList<>();
+			for (Setup s : store().list()) {
+				Map<String, Object> m = new LinkedHashMap<>();
+				Group g = store().getGroup(s.getGroup());
+				m.put("id", s.getId());
+				m.put("kind", s.getKind());
+				m.put("name", s.getName());
+				m.put("vm", s.getVm());
+				m.put("group", g == null ? "" : g.getId());
+				m.put("groupName", g == null ? "" : g.getName());
+				SetupInfo info = states.get(s.getId());
+				if (info != null) {
+					m.put("state", info.getState());
+					m.put("on", info.isOn());
+					m.put("restartNeeded", info.isRestartNeeded());
+					m.put("connections", info.getConnections());
+					m.put("error", info.getError());
 				}
-				send(res, 200, Map.of("setups", setups, "location", store().getLocation()));
+				m.put("ports", portsOf(req, s));
+				setups.add(m);
 			}
+			send(res, 200, Map.of("setups", setups, "location", store().getLocation()));
 		} else if (p.length == 2 && p[0].equals("setups")) {
 			setup(req, res, p[1]);
 		} else if (p.length == 1 && p[0].equals("groups")) {
-			try (SetupStore.ReadOnce once = store().readOnce()) {
-				List<Map<String, Object>> groups = new ArrayList<>();
-				List<Setup> all = store().list();
-				for (Group g : store().listGroups()) {
-					Map<String, Object> m = new LinkedHashMap<>();
-					m.put("id", g.getId());
-					m.put("name", g.getName());
-					List<Setup> members = all.stream().filter(s -> s.getGroup().equals(g.getId())).collect(java.util.stream.Collectors.toList());
-					m.put("members", members.size());
-					int ports = 0;
-					for (Setup s : members) {
-						ports += portsOf(req, s).size();
-					}
-					m.put("ports", ports);
-					groups.add(m);
+			List<Map<String, Object>> groups = new ArrayList<>();
+			List<Setup> all = store().list();
+			for (Group g : store().listGroups()) {
+				Map<String, Object> m = new LinkedHashMap<>();
+				m.put("id", g.getId());
+				m.put("name", g.getName());
+				List<Setup> members = all.stream().filter(s -> s.getGroup().equals(g.getId())).collect(java.util.stream.Collectors.toList());
+				m.put("members", members.size());
+				int ports = 0;
+				for (Setup s : members) {
+					ports += portsOf(req, s).size();
 				}
-				send(res, 200, Map.of("groups", groups));
+				m.put("ports", ports);
+				groups.add(m);
 			}
+			send(res, 200, Map.of("groups", groups));
 		} else if (p.length == 1 && p[0].equals("logs")) {
 			logLines(req, res);
 		} else if (p.length == 2 && p[0].equals("logs") && p[1].equals("status")) {
@@ -699,7 +693,11 @@ public class ApiServlet extends HttpServlet {
 
 	/** the ports a set-up listens on as its settings say, the group's included: the server's own and each extra one */
 	private List<Map<String, Object>> portsOf(HttpServletRequest req, Setup s) throws ManagerException {
-		ServerModel model = model(manager(req), s.getKind());
+		// a refresh asks for every server's ports: the type's description is asked for once and kept
+		ServerModel model = KeptModels.of(req.getSession(), manager(req), s.getKind());
+		if (model != null) {
+			model.withFiles(files());
+		}
 		return model == null ? new ArrayList<>() : model.ports(model.layered(groupValues(s.getGroup()), s.getValues()));
 	}
 

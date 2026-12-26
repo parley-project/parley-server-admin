@@ -2,6 +2,13 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Changed (2026-12-26: the admin keeps what it has read)
+
+- Each of the admin's own files is read from the data store once, then kept and updated as it is saved. A file changed by
+  something else (by hand, or by another war on the same store) is seen when the application is started again.
+- The dashboard asks the process for a server type's description once for each sign in, not for every server at every
+  refresh. The forms still ask each time.
+
 ### Added (2026-12-25: logs)
 
 - **A Logs page**: the servers' newest lines, filtered by server, level or text, and a level for each server, with
