@@ -1859,7 +1859,7 @@
 		optionsWrap.appendChild(optionsLabel);
 		optionsWrap.appendChild(options);
 		optionsWrap.appendChild(optionsBad);
-		optionsWrap.appendChild(make('p', shared ? 'Separated by spaces, such as -Xmx512m.'
+		optionsWrap.appendChild(make('p', shared ? 'Separated by spaces, such as -Xmx512m'
 			: 'Added after the options of every VM name, so an option given in both takes this value.', 'help'));
 		box.appendChild(optionsWrap);
 
