@@ -833,6 +833,8 @@
 	// action fits.
 	var dashboardTimer = null;
 	var dashboardBusy = false;
+	var dashboardReading = null; // the refresh under way, if one is
+	var dashboardAgain = false;  // something changed while it was under way, so read once more
 	var dashboardShown = '';   // what is drawn, so that nothing is redrawn while nothing changes
 	var dashboardMembers = []; // every installed server, as last read
 	var adminRequests = { requests: [], hidden: [] }; // what the running servers hand over, as last read
@@ -860,7 +862,7 @@
 		$('startAll').disabled = true;
 		$('stopAll').disabled = true;
 		loadDashboard();
-		dashboardTimer = window.setInterval(function () { if (!dashboardBusy) { loadDashboard(); } }, 5000);
+		dashboardTimer = window.setInterval(function () { if (!dashboardBusy && !dashboardReading) { loadDashboard(); } }, 5000);
 	}
 
 	function leaveDashboard() {
@@ -868,7 +870,23 @@
 		dashboardTimer = null;
 	}
 
+	// One refresh at a time. A call made while one is under way, after a change, is answered by one more when it ends.
 	function loadDashboard() {
+		if (dashboardReading) {
+			dashboardAgain = true;
+			return dashboardReading;
+		}
+		dashboardReading = readDashboard().then(function () {
+			dashboardReading = null;
+			if (dashboardAgain) {
+				dashboardAgain = false;
+				return loadDashboard();
+			}
+		});
+		return dashboardReading;
+	}
+
+	function readDashboard() {
 		return loadGroups().then(function () { return Promise.all([api('GET', 'setups'), api('GET', 'requests')]); }).then(function (answers) {
 			var r = answers[0];
 			if ($('dashboard').hidden) { return; }

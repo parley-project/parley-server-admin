@@ -285,51 +285,57 @@ public class ApiServlet extends HttpServlet {
 		} else if (p.length == 4 && p[0].equals("setups") && p[2].equals("web")) {
 			pageFile(req, res, p[1], p[3]);
 		} else if (p.length == 1 && p[0].equals("requests")) {
-			requests(req, res);
-		} else if (p.length == 1 && p[0].equals("setups")) {
-			// what is installed is known without the process; its state only while it can be reached
-			Map<String, SetupInfo> states = states(req);
-			List<Map<String, Object>> setups = new ArrayList<>();
-			for (Setup s : store().list()) {
-				Map<String, Object> m = new LinkedHashMap<>();
-				Group g = store().getGroup(s.getGroup());
-				m.put("id", s.getId());
-				m.put("kind", s.getKind());
-				m.put("name", s.getName());
-				m.put("vm", s.getVm());
-				m.put("group", g == null ? "" : g.getId());
-				m.put("groupName", g == null ? "" : g.getName());
-				SetupInfo info = states.get(s.getId());
-				if (info != null) {
-					m.put("state", info.getState());
-					m.put("on", info.isOn());
-					m.put("restartNeeded", info.isRestartNeeded());
-					m.put("connections", info.getConnections());
-					m.put("error", info.getError());
-				}
-				m.put("ports", portsOf(req, s));
-				setups.add(m);
+			try (SetupStore.ReadOnce once = store().readOnce()) {
+				requests(req, res);
 			}
-			send(res, 200, Map.of("setups", setups, "location", store().getLocation()));
+		} else if (p.length == 1 && p[0].equals("setups")) {
+			try (SetupStore.ReadOnce once = store().readOnce()) {
+				// what is installed is known without the process; its state only while it can be reached
+				Map<String, SetupInfo> states = states(req);
+				List<Map<String, Object>> setups = new ArrayList<>();
+				for (Setup s : store().list()) {
+					Map<String, Object> m = new LinkedHashMap<>();
+					Group g = store().getGroup(s.getGroup());
+					m.put("id", s.getId());
+					m.put("kind", s.getKind());
+					m.put("name", s.getName());
+					m.put("vm", s.getVm());
+					m.put("group", g == null ? "" : g.getId());
+					m.put("groupName", g == null ? "" : g.getName());
+					SetupInfo info = states.get(s.getId());
+					if (info != null) {
+						m.put("state", info.getState());
+						m.put("on", info.isOn());
+						m.put("restartNeeded", info.isRestartNeeded());
+						m.put("connections", info.getConnections());
+						m.put("error", info.getError());
+					}
+					m.put("ports", portsOf(req, s));
+					setups.add(m);
+				}
+				send(res, 200, Map.of("setups", setups, "location", store().getLocation()));
+			}
 		} else if (p.length == 2 && p[0].equals("setups")) {
 			setup(req, res, p[1]);
 		} else if (p.length == 1 && p[0].equals("groups")) {
-			List<Map<String, Object>> groups = new ArrayList<>();
-			List<Setup> all = store().list();
-			for (Group g : store().listGroups()) {
-				Map<String, Object> m = new LinkedHashMap<>();
-				m.put("id", g.getId());
-				m.put("name", g.getName());
-				List<Setup> members = all.stream().filter(s -> s.getGroup().equals(g.getId())).collect(java.util.stream.Collectors.toList());
-				m.put("members", members.size());
-				int ports = 0;
-				for (Setup s : members) {
-					ports += portsOf(req, s).size();
+			try (SetupStore.ReadOnce once = store().readOnce()) {
+				List<Map<String, Object>> groups = new ArrayList<>();
+				List<Setup> all = store().list();
+				for (Group g : store().listGroups()) {
+					Map<String, Object> m = new LinkedHashMap<>();
+					m.put("id", g.getId());
+					m.put("name", g.getName());
+					List<Setup> members = all.stream().filter(s -> s.getGroup().equals(g.getId())).collect(java.util.stream.Collectors.toList());
+					m.put("members", members.size());
+					int ports = 0;
+					for (Setup s : members) {
+						ports += portsOf(req, s).size();
+					}
+					m.put("ports", ports);
+					groups.add(m);
 				}
-				m.put("ports", ports);
-				groups.add(m);
+				send(res, 200, Map.of("groups", groups));
 			}
-			send(res, 200, Map.of("groups", groups));
 		} else if (p.length == 1 && p[0].equals("logs")) {
 			logLines(req, res);
 		} else if (p.length == 2 && p[0].equals("logs") && p[1].equals("status")) {

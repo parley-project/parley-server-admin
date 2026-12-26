@@ -67,6 +67,36 @@ class SetupStoreTest {
 	}
 
 	@Test
+	void whileReadingOnceAFileIsNotReadAgain() {
+		SetupStore store = new SetupStore(folder);
+		store.setGlobal(Map.of("a", "1"));
+		try (SetupStore.ReadOnce once = store.readOnce()) {
+			assertEquals("1", store.getGlobal().get("a"));
+			new SetupStore(folder).setGlobal(Map.of("a", "2")); // made elsewhere
+			assertEquals("1", store.getGlobal().get("a"), "what was read is kept");
+			try (SetupStore.ReadOnce inner = store.readOnce()) {
+				assertEquals("1", store.getGlobal().get("a"));
+			}
+			assertEquals("1", store.getGlobal().get("a"), "closing an inner one ends nothing");
+		}
+		assertEquals("2", store.getGlobal().get("a"), "read again afterwards");
+	}
+
+	@Test
+	void whileReadingOnceItsOwnChangesAreSeen() {
+		SetupStore store = new SetupStore(folder);
+		try (SetupStore.ReadOnce once = store.readOnce()) {
+			assertEquals(0, store.list().size(), "no files yet");
+			Setup made = store.create("FtpServer", "one", Map.of("a", "1"));
+			assertEquals(1, store.list().size());
+			store.update(made.getId(), "one", Map.of("a", "2"));
+			assertEquals("2", store.get(made.getId()).getValues().get("a"));
+			store.delete(made.getId());
+			assertEquals(0, store.list().size());
+		}
+	}
+
+	@Test
 	void changingKeepsTheIdAndTheKind() {
 		SetupStore store = new SetupStore(folder);
 		Setup a = store.create("A", "first", Map.of("k", "1"));

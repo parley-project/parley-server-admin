@@ -1,5 +1,6 @@
 package us.bringardner.parley.server.admin;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -9,9 +10,11 @@ import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
 
@@ -82,11 +85,59 @@ public class SetupStore {
 
 	private final FileSource folder;
 
+	/** What this thread has read since {@link #readOnce()}, by file name; no value when it is not reading once */
+	private final ThreadLocal<Map<String, Optional<byte[]>>> alreadyRead = new ThreadLocal<>();
+
+	/** Ends what {@link #readOnce()} started */
+	public interface ReadOnce extends AutoCloseable {
+		@Override
+		void close();
+	}
+
 	/**
 	 * @param folder where the admin keeps its files; made when the first server is installed
 	 */
 	public SetupStore(FileSource folder) {
 		this.folder = folder;
+	}
+
+	/**
+	 * Until the result is closed, this thread reads each file from the folder only once. For answering one request that
+	 * asks for the same things many times: a change made elsewhere is seen by the next request. What this store writes or
+	 * removes is read again.
+	 */
+	public ReadOnce readOnce() {
+		if (alreadyRead.get() != null) {
+			return () -> { }; // the outer one ends it
+		}
+		alreadyRead.set(new HashMap<>());
+		return alreadyRead::remove;
+	}
+
+	/** @return what the file holds, null when there is none */
+	private byte[] read(String name) throws IOException {
+		Map<String, Optional<byte[]>> kept = alreadyRead.get();
+		Optional<byte[]> ret = kept == null ? null : kept.get(name);
+		if (ret == null) {
+			ret = Optional.empty();
+			FileSource file = folder.getChild(name);
+			if (file.exists()) {
+				try (InputStream in = file.getInputStream()) {
+					ret = Optional.of(in.readAllBytes());
+				}
+			}
+			if (kept != null) {
+				kept.put(name, ret);
+			}
+		}
+		return ret.orElse(null);
+	}
+
+	private void forget(String name) {
+		Map<String, Optional<byte[]>> kept = alreadyRead.get();
+		if (kept != null) {
+			kept.remove(name);
+		}
 	}
 
 	/** @return where the files are kept, for showing to the administrator */
@@ -279,6 +330,7 @@ public class SetupStore {
 		if (file.exists() && !file.delete()) {
 			throw new IOException("Can't delete " + file);
 		}
+		forget(fileName);
 	}
 
 	/**
@@ -365,13 +417,11 @@ public class SetupStore {
 
 	private List<String> readLines(String name) throws IOException {
 		List<String> ret = new ArrayList<>();
-		FileSource file = folder.getChild(name);
-		if (file.exists()) {
-			try (InputStream in = file.getInputStream()) {
-				for (String line : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\n")) {
-					if (!line.trim().isEmpty() && !line.startsWith("#")) {
-						ret.add(line.trim());
-					}
+		byte[] bytes = read(name);
+		if (bytes != null) {
+			for (String line : new String(bytes, StandardCharsets.UTF_8).split("\n")) {
+				if (!line.trim().isEmpty() && !line.startsWith("#")) {
+					ret.add(line.trim());
 				}
 			}
 		}
@@ -469,21 +519,18 @@ public class SetupStore {
 
 	private List<String[]> readGroups() throws IOException {
 		List<String[]> ret = new ArrayList<>();
-		FileSource file = folder.getChild(GROUPS);
-		if (!file.exists()) {
+		byte[] bytes = read(GROUPS);
+		if (bytes == null) {
 			return ret;
 		}
-		String text;
-		try (InputStream in = file.getInputStream()) {
-			text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-		}
+		String text = new String(bytes, StandardCharsets.UTF_8);
 		for (String line : text.split("\n")) {
 			if (line.trim().isEmpty() || line.startsWith("#")) {
 				continue;
 			}
 			String[] f = line.split(",", 2);
 			if (f.length < 2) {
-				throw new IOException("A line of " + file + " is not uuid,name: " + line);
+				throw new IOException("A line of " + folder.getChild(GROUPS) + " is not uuid,name: " + line);
 			}
 			ret.add(new String[] { f[0], URLDecoder.decode(f[1].trim(), StandardCharsets.UTF_8) });
 		}
@@ -500,21 +547,18 @@ public class SetupStore {
 
 	private List<String[]> readIndex() throws IOException {
 		List<String[]> ret = new ArrayList<>();
-		FileSource file = folder.getChild(INDEX);
-		if (!file.exists()) {
+		byte[] bytes = read(INDEX);
+		if (bytes == null) {
 			return ret;
 		}
-		String text;
-		try (InputStream in = file.getInputStream()) {
-			text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-		}
+		String text = new String(bytes, StandardCharsets.UTF_8);
 		for (String line : text.split("\n")) {
 			if (line.trim().isEmpty() || line.startsWith("#")) {
 				continue;
 			}
 			String[] f = line.split(",", -1);
 			if (f.length < 3) {
-				throw new IOException("A line of " + file + " is not uuid,kind,name,group: " + line);
+				throw new IOException("A line of " + folder.getChild(INDEX) + " is not uuid,kind,name,group: " + line);
 			}
 			// a line from before there were groups has no fourth field
 			ret.add(new String[] { f[0], f[1], URLDecoder.decode(f[2].trim(), StandardCharsets.UTF_8),
@@ -534,12 +578,10 @@ public class SetupStore {
 
 	private Map<String, String> readValues(String fileName) throws IOException {
 		Map<String, String> ret = new LinkedHashMap<>();
-		FileSource file = folder.getChild(fileName);
-		if (file.exists()) {
+		byte[] bytes = read(fileName);
+		if (bytes != null) {
 			Properties p = new Properties();
-			try (InputStream in = file.getInputStream()) {
-				p.load(new java.io.InputStreamReader(in, StandardCharsets.UTF_8));
-			}
+			p.load(new java.io.InputStreamReader(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8));
 			for (String key : new java.util.TreeSet<>(p.stringPropertyNames())) {
 				ret.put(key, p.getProperty(key));
 			}
@@ -568,5 +610,6 @@ public class SetupStore {
 			temp.delete();
 			throw new IOException("Can't replace " + file);
 		}
+		forget(file.getName());
 	}
 }
