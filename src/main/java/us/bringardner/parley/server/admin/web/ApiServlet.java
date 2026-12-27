@@ -1654,6 +1654,10 @@ public class ApiServlet extends HttpServlet {
 		return attribute instanceof DeploySettings ? (DeploySettings) attribute : null;
 	}
 
+	private HiddenPasswords passwords() {
+		return HiddenPasswords.of(deploySettings());
+	}
+
 	/** The data store, opened the first time it is used */
 	private synchronized SetupStore store() {
 		Object attribute = getServletContext().getAttribute(SetupStore.ATTRIBUTE);
@@ -1721,7 +1725,7 @@ public class ApiServlet extends HttpServlet {
 			res.setContentType("application/json");
 			res.setCharacterEncoding("UTF-8");
 			res.setHeader("Cache-Control", "no-store");
-			res.getWriter().write(answer);
+			res.getWriter().write(answer == null ? "" : passwords().hide(answer));
 		} catch (IllegalArgumentException e) {
 			send(res, 400, Map.of("message", String.valueOf(e.getMessage())));
 		} catch (IllegalStateException e) {
@@ -1730,8 +1734,9 @@ public class ApiServlet extends HttpServlet {
 	}
 
 	@SuppressWarnings("unchecked")
-	private static Map<String, Object> body(HttpServletRequest req) throws IOException {
-		return JSON.readValue(req.getInputStream(), Map.class);
+	private Map<String, Object> body(HttpServletRequest req) throws IOException {
+		String text = new String(req.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+		return JSON.readValue(passwords().restore(text), Map.class);
 	}
 
 	private static String text(Object o) {
@@ -1747,11 +1752,12 @@ public class ApiServlet extends HttpServlet {
 		return ret;
 	}
 
-	private static void send(HttpServletResponse res, int status, Object body) throws IOException {
+	private void send(HttpServletResponse res, int status, Object body) throws IOException {
 		res.setStatus(status);
 		res.setContentType("application/json");
 		res.setCharacterEncoding("UTF-8");
 		res.setHeader("Cache-Control", "no-store");
-		JSON.writeValue(res.getOutputStream(), body);
+		// no password of the deployment's addresses goes to the browser
+		res.getOutputStream().write(passwords().hide(JSON.writeValueAsString(body)).getBytes(StandardCharsets.UTF_8));
 	}
 }

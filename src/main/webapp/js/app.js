@@ -885,7 +885,7 @@
 		return loadGroups().then(function () { return Promise.all([api('GET', 'setups'), api('GET', 'requests')]); }).then(function (answers) {
 			var r = answers[0];
 			if ($('dashboard').hidden) { return; }
-			if (r.status !== 200) { throw new Error(plain(r.status)); }
+			if (r.status !== 200) { throw new Error((r.data && r.data.message) || plain(r.status)); }
 			var asked = answers[1].status === 200 ? answers[1].data : { requests: [], hidden: [] };
 			var now = JSON.stringify([groups.map(function (g) { return [g.id, g.name]; }), r.data.setups, asked]);
 			if (now === dashboardShown) { return; }
@@ -1156,7 +1156,7 @@
 			gbox.appendChild(gt);
 		});
 		api('GET', 'setups').then(function (r) {
-			if (r.status !== 200) { throw new Error(plain(r.status)); }
+			if (r.status !== 200) { throw new Error((r.data && r.data.message) || plain(r.status)); }
 			$('location').textContent = r.data.location ? 'What is installed is kept in ' + r.data.location : '';
 			if (!r.data.setups.length) {
 				box.appendChild(make('p', 'Nothing is installed yet.', 'note'));
@@ -1303,7 +1303,7 @@
 			if (id === wizard.id && wizard.detail) { wizard.step = 2; wizardShow(); return; }
 			$('next').disabled = true;
 			api('GET', 'servers/' + encodeURIComponent(id)).then(function (r) {
-				if (r.status !== 200) { throw new Error(plain(r.status)); }
+				if (r.status !== 200) { throw new Error((r.data && r.data.message) || plain(r.status)); }
 				wizard.id = id;
 				wizard.detail = r.data;
 				wizard.name = r.data.label;
@@ -1375,7 +1375,7 @@
 		$('setupForm').textContent = '';
 		loadGroups().then(function () { return api('GET', 'setups/' + encodeURIComponent(id)); }).then(function (r) {
 			if (r.status === 404) { goHome('That server no longer exists. It may have been deleted.'); return; }
-			if (r.status !== 200) { throw new Error(plain(r.status)); }
+			if (r.status !== 200) { throw new Error((r.data && r.data.message) || plain(r.status)); }
 			var s = r.data;
 			$('setupTitle').textContent = s.name;
 			showState(s);
@@ -1625,7 +1625,7 @@
 		$('groupForm').textContent = '';
 		api('GET', 'groups/' + encodeURIComponent(id)).then(function (r) {
 			if (r.status === 404) { goHome('That group no longer exists. It may have been deleted.'); return; }
-			if (r.status !== 200) { throw new Error(plain(r.status)); }
+			if (r.status !== 200) { throw new Error((r.data && r.data.message) || plain(r.status)); }
 			var g = r.data;
 			$('groupTitle').textContent = g.name;
 			var box = $('groupForm');
@@ -1676,7 +1676,7 @@
 		$('globalForm').textContent = '';
 		$('saveGlobal').disabled = true;
 		api('GET', 'global').then(function (r) {
-			if (r.status !== 200) { throw new Error(plain(r.status)); }
+			if (r.status !== 200) { throw new Error((r.data && r.data.message) || plain(r.status)); }
 			$('globalNote').textContent = 'A setting given here is used by every installed server (' + plural(r.data.servers, 'server') +
 				' now), unless its group or the server itself has a value of its own. A setting that is one value for each server, such as a port, is not here.';
 			var form = settingsForm(r.data.settings, r.data.values, { shared: true, global: true });
@@ -1753,7 +1753,7 @@
 		problem('');
 		api('DELETE', 'groups/' + encodeURIComponent(currentGroup.id)).then(function (r) {
 			if (r.status === 409) { problem(r.data.message + '. Move or delete them first.'); return; }
-			if (r.status !== 204) { throw new Error(plain(r.status)); }
+			if (r.status !== 204) { throw new Error((r.data && r.data.message) || plain(r.status)); }
 			goHome('The group ' + name + ' is deleted.');
 		}).catch(function (e) { problem('It could not be deleted: ' + e.message); });
 	}
@@ -1763,7 +1763,7 @@
 		if (!name) { problem('A group needs a name.'); return; }
 		api('POST', 'groups', { name: name }).then(function (r) {
 			if (r.status === 422 && r.data && r.data.problems) { problem('The group could not be made: ' + describeProblems(r.data.problems)); return; }
-			if (r.status !== 201) { throw new Error(plain(r.status)); }
+			if (r.status !== 201) { throw new Error((r.data && r.data.message) || plain(r.status)); }
 			$('newGroup').value = '';
 			location.hash = '#/group/' + encodeURIComponent(r.data.id);
 		}).catch(function (e) { problem('The group could not be made: ' + e.message); });
@@ -1804,7 +1804,7 @@
 			check.disabled = true;
 			api('POST', 'java/check', { java: java.value.trim() }).then(function (r) {
 				check.disabled = false;
-				if (r.status !== 200) { throw new Error(plain(r.status)); }
+				if (r.status !== 200) { throw new Error((r.data && r.data.message) || plain(r.status)); }
 				if (r.data.ok) { said.textContent = r.data.message; } else { javaBad.textContent = r.data.message; javaBad.hidden = false; }
 			}).catch(function (e) { check.disabled = false; problem('It could not be checked: ' + e.message); });
 		});
@@ -1965,7 +1965,7 @@
 		show('javaPage');
 		$('javaForm').textContent = '';
 		api('GET', 'java').then(function (r) {
-			if (r.status !== 200) { throw new Error(plain(r.status)); }
+			if (r.status !== 200) { throw new Error((r.data && r.data.message) || plain(r.status)); }
 			drawJava(r.data);
 		}).catch(function (e) { problem('The Java settings could not be read: ' + e.message); });
 	}
