@@ -33,7 +33,7 @@ The application keeps nothing on the disk it runs on. It reads what the deployer
 process that runs the servers**: `parley-manager.properties` in Parley's settings folder. One set of values is one file, and
 both read it.
 
-The application's context file (in Tomcat, `conf/Catalina/localhost/parley-server-admin.xml`, which needs no restart) has
+The application's context file (in Tomcat, `conf/Catalina/localhost/admin.xml`, which needs no restart) has
 at most **one** parameter, `PARLEY_CONF`, the same name and meaning as the environment variable the process reads: the Parley
 file (`parley.properties`; a path or a `filesource:` address, and the file itself need not exist), whose folder holds the settings files. Without it the folder is the one the process uses
 (`$PARLEY_CONF`, else `/etc/parley` or `%ProgramData%\Parley`), so a machine that sets the environment variable needs no
@@ -92,11 +92,11 @@ this application.** More users and domains are managed in the registry itself.
 ## Running it
 
 ```
-mvn package          # target/parley-server-admin.war
+mvn package          # target/admin.war
 ```
 
 From Eclipse, run `DevServer` (in the tests) as a Java Application with the project as the working directory; it serves
-`http://localhost:8080/parley-server-admin/`.
+`http://localhost:8080/admin/`.
 
 ## Logs
 
