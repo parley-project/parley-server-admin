@@ -702,6 +702,56 @@ class WebAppTest {
 		assertEquals(401, get("/files/api/session").statusCode);
 	}
 
+	/** A file of a server folder the deployer named is copied into the data store; nothing outside the folder is read */
+	@Test
+	void aFileOfANamedServerFolderIsImported() throws Exception {
+		java.nio.file.Path temp = java.nio.file.Files.createTempDirectory("import-test");
+		java.nio.file.Path named = java.nio.file.Files.createDirectory(temp.resolve("tls"));
+		java.nio.file.Path cert = java.nio.file.Files.writeString(named.resolve("cert.p12"), "first");
+		java.nio.file.Path outside = java.nio.file.Files.writeString(temp.resolve("secret"), "not yours");
+		java.nio.file.Files.createSymbolicLink(named.resolve("link"), outside);
+		java.io.File kept = new java.io.File(base.toFile(), "deployed-store/servers/imported/cert.p12");
+		System.setProperty(ImportFolders.SETTING, named.toString());
+		try {
+			JsonNode roots = JSON.readTree(get("/api/browse").body).get("roots");
+			assertEquals(2, roots.size(), roots.toString());
+			assertEquals(named.toString(), roots.get(1).get("name").asText());
+			assertTrue(roots.get(1).get("readOnly").asBoolean());
+
+			String ask = "{\"folder\":\"" + named + "\",\"path\":\"/cert.p12\"}";
+			Response r = send("POST", "/api/import", ask);
+			assertEquals(200, r.statusCode, r.body);
+			assertEquals("imported/cert.p12", JSON.readTree(r.body).get("path").asText());
+			assertEquals("first", java.nio.file.Files.readString(kept.toPath()));
+			assertEquals(200, send("POST", "/api/import", ask).statusCode, "the same file again is no change");
+
+			// a renewed file replaces the one held only when asked to
+			java.nio.file.Files.writeString(cert, "renewed");
+			r = send("POST", "/api/import", ask);
+			assertEquals(409, r.statusCode, r.body);
+			assertTrue(JSON.readTree(r.body).get("exists").asBoolean(), r.body);
+			assertEquals("first", java.nio.file.Files.readString(kept.toPath()));
+			r = send("POST", "/api/import", ask.replace("}", ",\"replace\":true}"));
+			assertEquals(200, r.statusCode, r.body);
+			assertEquals("renewed", java.nio.file.Files.readString(kept.toPath()));
+
+			for (String bad : new String[] { "../secret", "link", "missing" }) {
+				r = send("POST", "/api/import", "{\"folder\":\"" + named + "\",\"path\":\"" + bad + "\"}");
+				assertEquals(409, r.statusCode, bad + ": " + r.body);
+			}
+			r = send("POST", "/api/import", "{\"folder\":\"" + temp + "\",\"path\":\"secret\"}");
+			assertEquals(409, r.statusCode, "a folder that wasn't named: " + r.body);
+		} finally {
+			System.clearProperty(ImportFolders.SETTING);
+			kept.delete();
+			java.nio.file.Files.delete(named.resolve("link"));
+			java.nio.file.Files.delete(cert);
+			java.nio.file.Files.delete(named);
+			java.nio.file.Files.delete(outside);
+			java.nio.file.Files.delete(temp);
+		}
+	}
+
 	/** Decision (Dec 18 2026, T248, T250): a file a setting names is a path inside the servers folder; one outside it is refused */
 	@Test
 	void aFileOutsideTheServersFolderIsRefused() throws Exception {

@@ -2,6 +2,14 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Added (2026-12-30: a file on the server can be imported with Browse)
+
+- The deployment setting `parley.admin.importFolders` names folders of the server, separated by commas, such as the one
+  that holds the certificate. Browse shows them read only beside the data store; choosing a file there copies it into
+  `imported/` in the data store, and the setting holds that path. A different file of the same name is replaced only
+  after asking. Without the setting nothing changes. The folders are read as the account the web application runs under,
+  and every signed-in administrator can read what is in them.
+
 ### Changed (2026-12-26: a VM name is created on the Java page first)
 
 - A VM name is created on the Java page, with its Java and options or with neither, and can be removed there when no

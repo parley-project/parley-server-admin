@@ -363,7 +363,8 @@
 	}
 
 	// A dialog with the file browser. It shows the servers folder of the data store, and the path chosen in it, such as
-	// tls/server.p12, is what the setting holds (the administration makes it the file the servers are given).
+	// tls/server.p12, is what the setting holds (the administration makes it the file the servers are given). A file
+	// chosen in one of the server's folders named for importing is copied there first.
 	// With findJava it shows the server's disk instead, to find a Java program, and the full path is taken.
 	function browseForFile(title, input, findJava) {
 		api('GET', findJava ? 'browse?for=java' : 'browse').then(function (r) {
@@ -393,6 +394,21 @@
 			function done() { backdrop.remove(); }
 			x.addEventListener('click', done);
 			close.addEventListener('click', done);
+			// a file of the server's own folders is copied into the data store, and the setting holds the copy
+			function importFile(folder, inside, replace) {
+				message.textContent = '';
+				api('POST', 'import', { folder: folder, path: inside, replace: replace }).then(function (r) {
+					if (r.status === 200) {
+						input.value = r.data.path;
+						input.dispatchEvent(new Event('change'));
+						done();
+					} else if (r.data && r.data.exists) {
+						if (window.confirm(r.data.message + ' Replace it?')) { importFile(folder, inside, true); }
+					} else {
+						message.textContent = (r.data && r.data.message) || 'The file could not be imported.';
+					}
+				}, function () { message.textContent = 'The file could not be imported.'; });
+			}
 			ParleyFilesViewer.mount(host, {
 				api: 'files/api/',
 				pick: function (rootName, path) {
@@ -402,8 +418,11 @@
 						if (!root || !root.path) { message.textContent = 'Choose from a Java folder.'; return; }
 						var sep = root.path.indexOf('\\') >= 0 ? '\\' : '/';
 						input.value = root.path.replace(/[\/\\]$/, '') + sep + inside.split('/').join(sep);
-					} else {
+					} else if (rootName === 'Files') {
 						input.value = inside;
+					} else {
+						importFile(rootName, inside, false);
+						return;
 					}
 					input.dispatchEvent(new Event('change'));
 					done();
@@ -480,7 +499,7 @@
 			var help = [];
 			if (s.description) { help.push(s.description); }
 			if (s.type === 'time_span') { help.push('A time such as 30s, 5m or 2h' + (s.unit ? '; a bare number is ' + s.unit : '') + '.'); }
-			if (s.type === 'file_path') { help.push('A path inside the servers folder of the data store, such as tls/server.p12. Use Browse to choose or upload the file.'); }
+			if (s.type === 'file_path') { help.push('A path inside the servers folder of the data store, such as tls/server.p12. Use Browse to choose or upload the file, or to import one from the server.'); }
 			if (s.type === 'secret') { help.push('A reference to a stored credential, not the password itself.'); }
 			if (s.min !== undefined || s.max !== undefined) {
 				help.push(s.min !== undefined && s.max !== undefined ? 'Allowed: ' + s.min + ' to ' + s.max + '.'

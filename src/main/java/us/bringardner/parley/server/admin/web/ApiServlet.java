@@ -30,6 +30,7 @@ import us.bringardner.parley.net.server.ServerManagerMBean.SetupInfo;
 import us.bringardner.parley.net.server.WebInterface;
 import us.bringardner.parley.server.admin.DataStoreFiles;
 import us.bringardner.parley.server.admin.DeploySettings;
+import us.bringardner.parley.server.admin.ImportFolders;
 import us.bringardner.parley.server.admin.Group;
 import us.bringardner.parley.server.admin.ManagerAccess;
 import us.bringardner.parley.server.admin.ManagerException;
@@ -364,6 +365,8 @@ public class ApiServlet extends HttpServlet {
 			pageRequest(req, res, p[1]);
 		} else if (p.length == 2 && p[0].equals("tls") && p[1].equals("check")) {
 			checkKeyStore(req, res);
+		} else if (p.length == 1 && p[0].equals("import")) {
+			importFile(req, res);
 		} else if (p.length == 2 && p[0].equals("logs") && p[1].equals("level")) {
 			logLevel(req, res);
 		} else if (p.length == 2 && p[0].equals("manager") && p[1].equals("start")) {
@@ -1197,7 +1200,7 @@ public class ApiServlet extends HttpServlet {
 		Object attribute = getServletContext().getAttribute(AdminFiles.ATTRIBUTE);
 		if (attribute instanceof AdminFiles) {
 			AdminFiles files = (AdminFiles) attribute;
-			for (us.bringardner.parley.files.viewer.web.FileRoot r : findJava ? files.javaRoots(javaFolders) : files.roots()) {
+			for (us.bringardner.parley.files.viewer.web.FileRoot r : findJava ? files.javaRoots(javaFolders) : files.browseRoots()) {
 				Map<String, Object> m = new LinkedHashMap<>();
 				m.put("name", r.getName());
 				m.put("readOnly", r.isReadOnly());
@@ -1209,6 +1212,25 @@ public class ApiServlet extends HttpServlet {
 			}
 		}
 		send(res, 200, Map.of("roots", roots));
+	}
+
+	/** Copies a file of a folder of this machine, named by the deployer, into the data store; for a signed-in administrator */
+	private void importFile(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
+		manager(req);
+		Map<String, Object> body = body(req);
+		DataStoreFiles where = files();
+		if (where == null) {
+			throw new ManagerException(409, "The data store is not set, so a file can't be imported.");
+		}
+		try {
+			String path = ImportFolders.importFile(deploySettings(), where, text(body.get("folder")), text(body.get("path")),
+					Boolean.TRUE.equals(body.get("replace")));
+			send(res, 200, Map.of("path", path));
+		} catch (ImportFolders.AlreadyThere e) {
+			send(res, 409, Map.of("message", e.getMessage(), "exists", true));
+		} catch (IOException e) {
+			send(res, 409, Map.of("message", e.getMessage()));
+		}
 	}
 
 	/**

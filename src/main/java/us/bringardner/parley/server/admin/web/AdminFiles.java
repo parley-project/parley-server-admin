@@ -16,6 +16,7 @@ import us.bringardner.parley.files.viewer.web.FilesViewerWeb;
 import us.bringardner.parley.net.server.ServerManager;
 import us.bringardner.parley.server.admin.DataStoreFiles;
 import us.bringardner.parley.server.admin.DeploySettings;
+import us.bringardner.parley.server.admin.ImportFolders;
 import us.bringardner.parley.server.admin.ManagerAccess;
 import us.bringardner.parley.server.admin.ManagerException;
 
@@ -24,7 +25,8 @@ import us.bringardner.parley.server.admin.ManagerException;
  * key store, say). Decisions T241, T248, T250: it shows one place, the {@value ServerManager#FILES_FOLDER} folder of the
  * administration's data store, where files may be uploaded and changed, and a path chosen in it is the path a setting
  * holds. A file somewhere else is moved or uploaded there first. It has no Connect, so it reaches nothing else. Only a
- * person who has signed in to this application is let in.
+ * person who has signed in to this application is let in. It also shows, read only, the folders of this machine the
+ * deployer named for importing ({@link ImportFolders}).
  * <p>
  * To find a Java for a server VM it shows instead the folders Java may be chosen from, read only, as the account this
  * application runs under ({@link #findJava}).
@@ -73,7 +75,7 @@ public final class AdminFiles implements FilesHost {
 		}
 		String token = csrfToken(session);
 		Object java = session.getAttribute(FIND_JAVA);
-		List<FileRoot> roots = java instanceof String[] ? javaRoots(List.of((String[]) java)) : roots();
+		List<FileRoot> roots = java instanceof String[] ? javaRoots(List.of((String[]) java)) : browseRoots();
 		return new FilesAccess() {
 			@Override
 			public String getUser() {
@@ -124,6 +126,17 @@ public final class AdminFiles implements FilesHost {
 			} catch (IOException e) {
 				context.log("The file browser can't show " + folder + ": " + e.getMessage());
 			}
+		}
+		return ret;
+	}
+
+	/** @return the data store's files and, read only, the folders of this machine a file may be imported from */
+	public List<FileRoot> browseRoots() {
+		List<FileRoot> ret = roots();
+		Object attribute = context.getAttribute(DeploySettings.ATTRIBUTE);
+		if (!ret.isEmpty() && attribute instanceof DeploySettings) {
+			// the same read only view of this machine's folders as the one a Java is found in
+			ret.addAll(javaRoots(ImportFolders.of((DeploySettings) attribute)));
 		}
 		return ret;
 	}
