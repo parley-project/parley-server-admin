@@ -2,6 +2,10 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Changed (2026-12-30: the sign in page)
+
+- Signed out, the page is a narrow form in the middle, as the other Parley sign in pages are.
+
 ### Added (2026-12-30: the install form fills in suggested ports)
 
 - Installing a server fills in the values it suggests, such as its usual ports, to edit or delete before installing.

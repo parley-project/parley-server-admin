@@ -103,6 +103,8 @@
 			$('signout').hidden = !signedIn;
 			// only a process this page started is this page's to end; one a service started would be started again by it
 			$('shutdown').hidden = !(signedIn && startedBy === 'admin');
+			// signed out, the page looks like the other Parley sign in pages
+			document.body.classList.toggle('signing-in', !signedIn);
 			// the pages and the links to them are for someone who is signed in
 			document.querySelector('.nav').hidden = !signedIn;
 			var differences = signedIn && d.differences ? d.differences : [];
