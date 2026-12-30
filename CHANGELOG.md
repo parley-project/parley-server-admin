@@ -2,6 +2,11 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Added (2026-12-30: the install form fills in suggested ports)
+
+- Installing a server fills in the values it suggests, such as its usual ports, to edit or delete before installing.
+  A value from the group or the global settings wins. Installed servers are not changed.
+
 ### Added (2026-12-30: a file on the server can be imported with Browse)
 
 - The deployment setting `parley.admin.importFolders` names folders of the server, separated by commas, such as the one

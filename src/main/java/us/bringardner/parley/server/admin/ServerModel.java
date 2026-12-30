@@ -109,6 +109,9 @@ public final class ServerModel {
 			Map<String, Object> m = describe(s);
 			m.put("key", s.getKey());
 			m.put("name", s.getName());
+			if (!s.getSuggestedValue().isEmpty()) {
+				m.put("suggested", s.getSuggestedValue());
+			}
 			if (!s.getFields().isEmpty()) {
 				List<Map<String, Object>> fields = new ArrayList<>();
 				for (FieldInfo f : s.getFields()) {

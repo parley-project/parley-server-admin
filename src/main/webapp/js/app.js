@@ -1242,6 +1242,24 @@
 		if (wizard.step === 4) { review(); }
 	}
 
+	// Fills in the values the server suggests (its usual ports, say), once, where neither the group nor the global settings
+	// give one. One removed from the form stays removed; one filled in gives way to a group chosen afterwards.
+	function suggest() {
+		wizard.detail.settings.forEach(function (s) {
+			if (!s.suggested) { return; }
+			var given = wizard.allValues[s.name] !== undefined && wizard.allValues[s.name] !== '';
+			if (given) {
+				if (wizard.filled[s.key] && wizard.values[s.key] === s.suggested) {
+					delete wizard.values[s.key];
+					delete wizard.filled[s.key];
+				}
+			} else if (!wizard.filled[s.key] && wizard.values[s.key] === undefined) {
+				wizard.values[s.key] = s.suggested;
+				wizard.filled[s.key] = true;
+			}
+		});
+	}
+
 	// the settings step shows what the chosen group gives, so the group's values are read first
 	function settingsStep() {
 		var shown = wizard.step;
@@ -1266,6 +1284,7 @@
 		});
 		load.then(function () {
 			if (wizard.step !== shown) { return; }
+			suggest();
 			var box = $('installSettings');
 			box.textContent = '';
 			wizard.form = settingsForm(wizard.detail.settings, wizard.values, {
@@ -1327,6 +1346,7 @@
 				wizard.detail = r.data;
 				wizard.name = r.data.label;
 				wizard.values = {};
+				wizard.filled = {};
 				wizard.step = 2;
 				wizardShow();
 			}).catch(function (e) { problem('That server could not be described: ' + e.message); $('next').disabled = false; });
