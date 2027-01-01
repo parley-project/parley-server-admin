@@ -1,0 +1,6 @@
+# The settings parley-server-admin reads (see KnownSettings in parley-net)
+parley.admin.importFolders
+parley.admin.logFile
+parley.admin.logFileCount
+parley.admin.logFileMaxSize
+parley.admin.systemManager

@@ -1397,6 +1397,31 @@ class WebAppTest {
 			assertEquals(200, send("POST", "/api/logs/level", "{\"server\":\"Sample\",\"level\":\"debug\"}").statusCode());
 			assertEquals("debug", JSON.readTree(get("/api/logs/status").body()).get("servers").get(0).get("level").asText());
 			assertEquals(409, send("POST", "/api/logs/level", "{\"server\":\"Nobody\",\"level\":\"debug\"}").statusCode());
+			// the log file is listed and saved; another file is not
+			java.nio.file.Path folder = java.nio.file.Files.createTempDirectory("admin-log");
+			java.nio.file.Path file = folder.resolve("manager.log");
+			try {
+				control.writeTo(file.toString(), 0, 0);
+				log.log(System.Logger.Level.WARNING, "[Sample-1] kept in the file");
+				JsonNode files = JSON.readTree(get("/api/logs/files").body());
+				assertEquals(file.toString(), files.get(0).get("path").asText());
+				Response saved = get("/api/logs/file?path=" + java.net.URLEncoder.encode(file.toString(), "UTF-8"));
+				assertEquals(200, saved.statusCode());
+				assertEquals(java.nio.file.Files.readString(file), saved.body());
+				assertTrue(saved.body().contains("kept in the file"));
+				assertEquals(404, get("/api/logs/file?path=/etc/passwd").statusCode());
+				access.primaryDomainAdministrator = false;
+				try {
+					assertEquals(403, get("/api/logs/files").statusCode());
+					assertEquals(403, get("/api/logs/file?path=" + java.net.URLEncoder.encode(file.toString(), "UTF-8")).statusCode());
+				} finally {
+					access.primaryDomainAdministrator = true;
+				}
+			} finally {
+				control.stop();
+				java.nio.file.Files.deleteIfExists(file);
+				java.nio.file.Files.delete(folder);
+			}
 			access.primaryDomainAdministrator = false;
 			try {
 				assertEquals(403, get("/api/logs/status").statusCode());

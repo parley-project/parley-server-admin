@@ -417,6 +417,7 @@ iframe.server-page { display: block; width: 100%; height: calc(100vh - 290px); m
 .logLine.ERROR { border-left: 3px solid currentColor; padding-left: 4px; }
 .logLine pre { flex-basis: 100%; margin: 0; white-space: pre-wrap; }
 .logLevels label { display: flex; justify-content: space-between; align-items: center; gap: 12px; max-width: 34em; margin: 4px 0; }
+.logDownload { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 6px 0; }
 .logTools select, .logTools input[type="search"], .logLevels select { width: auto; margin: 0; }
 .logTools label { margin: 0; }
 .logTools { justify-content: flex-start; align-items: center; gap: 8px; }

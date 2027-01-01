@@ -123,4 +123,34 @@ public class LogControlTest {
 		assertEquals(3, s.query(0, Level.TRACE, Set.of(), "", 10).size());
 		assertEquals("m5", s.query(4, Level.TRACE, Set.of(), "", 10).get(0).message);
 	}
+
+	@Test
+	public void linesGoToAFileThatCanBeReadBack(@TempDir java.nio.file.Path folder) throws Exception {
+		FakeBackend tool = new FakeBackend();
+		LogControl c = new LogControl(tool, () -> NAMES, () -> "");
+		java.nio.file.Path file = folder.resolve("sub").resolve("manager.log");
+		java.nio.file.Files.writeString(folder.resolve("other.txt"), "not a log");
+		c.writeTo(file.toString(), 200, 2);
+		c.start();
+		try {
+			c.load();
+			for (int i = 0; i < 6; i++) {
+				tool.sink.line(1, Level.WARNING, "a.B", "main", "line " + i + " " + "x".repeat(60), null);
+			}
+			c.add(2, Level.ERROR, "a.C", "child", "from another process", "java.io.IOException: why");
+
+			JsonNode files = new ObjectMapper().readTree(c.files());
+			List<String> names = new ArrayList<>();
+			files.forEach(f -> names.add(f.get("path").asText().substring(f.get("path").asText().lastIndexOf('/') + 1)));
+			assertEquals(List.of("manager.log", "manager.log.1", "manager.log.2"), names);
+
+			String newest = new String(c.read(file.toString(), 0, LogControlMBean.MAX_READ), "UTF-8");
+			assertTrue(newest.contains("[child] ERROR a.C - from another process\njava.io.IOException: why\n"), newest);
+			assertEquals(newest.substring(5), new String(c.read(file.toString(), 5, LogControlMBean.MAX_READ), "UTF-8"));
+			assertThrows(IllegalArgumentException.class, () -> c.read(folder.resolve("other.txt").toString(), 0, 10));
+			assertThrows(IllegalArgumentException.class, () -> c.read(file + "/../../other.txt", 0, 10));
+		} finally {
+			c.stop();
+		}
+	}
 }

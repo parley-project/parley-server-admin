@@ -115,6 +115,10 @@ primary domain.
   name, so they are shown and set together.
 - The page holds the newest 5000 lines; older ones are only in the log files. Chosen levels are kept in
   `admin-log-levels.properties` in the data store and applied when the process starts.
+- To keep them, set `parley.admin.logFile` (a system property, or a line in the manager's settings file, which wins;
+  empty turns it off). `parley.admin.logFileMaxSize` (10M) and `parley.admin.logFileCount` (5) limit its size. It holds
+  what the page receives: what is printed to the console, or logged before the log control starts, is not in it.
+- The page lists the log files with a **Download** button for each.
 - A server with a VM name runs in its own Java process. `AdminManagerMain` adds a Java agent to the Java options of
   every such process (`parley.manager.javaOptions`, after any value you gave), which sends its lines to the process that
   runs the servers over the loopback address. The agent's two files are in the temporary folder; its secret can be read

@@ -336,6 +336,10 @@ public class ApiServlet extends HttpServlet {
 			logLines(req, res);
 		} else if (p.length == 2 && p[0].equals("logs") && p[1].equals("status")) {
 			logStatus(req, res);
+		} else if (p.length == 2 && p[0].equals("logs") && p[1].equals("files")) {
+			send(res, 200, JSON.readTree(logs(req).files()));
+		} else if (p.length == 2 && p[0].equals("logs") && p[1].equals("file")) {
+			logDownload(req, res);
 		} else if (p.length == 1 && p[0].equals("java")) {
 			send(res, 200, java(manager(req).javaSettings(), store()));
 		} else if (p.length == 1 && p[0].equals("browse")) {
@@ -1406,6 +1410,38 @@ public class ApiServlet extends HttpServlet {
 		long running = manager(req).javaSettings().getVms().stream().filter(ServerManagerMBean.VmInfo::isRunning).count();
 		out.put("missing", Math.max(0, running - status.path("processes").asLong()));
 		send(res, 200, out);
+	}
+
+	/** {@code GET logs/file?path=}: one of the files of {@code GET logs/files}, to save */
+	private void logDownload(HttpServletRequest req, HttpServletResponse res) throws IOException, ManagerException {
+		LogControlMBean logs = logs(req);
+		String path = or(req.getParameter("path"));
+		long size = -1;
+		for (JsonNode file : JSON.readTree(logs.files())) {
+			if (file.path("path").asText().equals(path)) {
+				size = file.path("size").asLong();
+			}
+		}
+		if (size < 0) {
+			send(res, 404, Map.of("message", "There is no such log file"));
+			return;
+		}
+		String name = path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+		res.setContentType("text/plain; charset=UTF-8");
+		res.setHeader("Content-Disposition", "attachment; filename=\"" + name.replaceAll("[^A-Za-z0-9._-]", "_") + "\"");
+		res.setHeader("Cache-Control", "no-store");
+		res.setHeader("X-Content-Type-Options", "nosniff");
+		res.setContentLengthLong(size);
+		// as much as the file held when it was listed: lines written meanwhile are left for next time
+		for (long at = 0; at < size;) {
+			byte[] part = logs.read(path, at, (int) Math.min(size - at, LogControlMBean.MAX_READ));
+			if (part.length == 0) {
+				// the file was renamed or cut while it was read: fail rather than give part of it as the whole
+				throw new IOException("The log file changed while it was read");
+			}
+			res.getOutputStream().write(part);
+			at += part.length;
+		}
 	}
 
 	/** {@code GET logs?after=&level=&servers=&text=}: {@code {"last","lines":[...]}} */

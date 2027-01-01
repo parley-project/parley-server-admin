@@ -2049,10 +2049,42 @@
 			$('logsBody').hidden = false;
 			fillLogServers(d.servers, ids);
 			drawLogLevels(d.servers);
-			$('logFiles').textContent = d.files.length ? 'Older lines are in the log file: ' + d.files.join(', ')
+			$('logFiles').textContent = d.files.length ? 'Older lines are in the log files.'
 				: 'These lines are not written to a file, so only the newest are kept.';
+			drawLogFiles(d.files.length);
 			reloadLog();
 		}).catch(function (e) { problem('The logs could not be read: ' + e.message); });
+	}
+
+	// each log file and its older ones, with a button that saves it
+	function drawLogFiles(any) {
+		var box = $('logDownloads');
+		box.textContent = '';
+		if (!any) { return; }
+		api('GET', 'logs/files').then(function (r) {
+			// (not the log view's round: that one changes with each filter)
+			box.textContent = '';
+			if (r.status !== 200) {
+				box.appendChild(make('p', (r.data && r.data.message) || plain(r.status), 'note'));
+				return;
+			}
+			r.data.forEach(function (f) {
+				var row = make('div', null, 'logDownload');
+				row.appendChild(make('span', f.path));
+				row.appendChild(make('span', logSize(f.size), 'note'));
+				var save = make('a', 'Download', 'btn');
+				save.href = 'api/logs/file?path=' + encodeURIComponent(f.path);
+				save.setAttribute('download', '');
+				row.appendChild(save);
+				box.appendChild(row);
+			});
+		}).catch(function (e) { problem('The log files could not be listed: ' + e.message); });
+	}
+
+	function logSize(bytes) {
+		if (bytes < 1024) { return bytes + ' bytes'; }
+		if (bytes < 1024 * 1024) { return Math.round(bytes / 1024) + ' KB'; }
+		return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 	}
 
 	function fillLogServers(list, ids) {

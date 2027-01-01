@@ -20,7 +20,10 @@ package us.bringardner.parley.server.admin.logs;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.lang.System.Logger.Level;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -57,6 +60,9 @@ public class LogControl implements LogControlMBean {
 	private boolean loaded;
 	private volatile String problem;
 	private volatile LogHub hub;
+	private volatile LogFile logFile;
+	/** The most old log files that are looked for beside a log file */
+	private static final int OLD_FILES = 100;
 
 	/**
 	 * @param backend     the logging tool; null when it is one that can't be managed
@@ -72,11 +78,29 @@ public class LogControl implements LogControlMBean {
 		}
 	}
 
+	/**
+	 * Also write every line to a file
+	 *
+	 * @param path    the file
+	 * @param maxSize the size at which it is renamed to path.1 and a new one started; 0 for no limit
+	 * @param count   how many old files are kept
+	 */
+	public void writeTo(String path, long maxSize, int count) throws IOException {
+		logFile = new LogFile(path, maxSize, count);
+	}
+
 	/** Start collecting lines */
 	public void start() {
 		if (backend != null) {
-			backend.attach((time, level, logger, thread, message, error) -> store.add(time, level, levels.serverOf(thread, message), logger, thread,
-					message, error), levels);
+			backend.attach((time, level, logger, thread, message, error) -> {
+				String trace = null;
+				if (error != null) {
+					StringWriter w = new StringWriter();
+					error.printStackTrace(new PrintWriter(w));
+					trace = w.toString();
+				}
+				add(time, level, logger, thread, message, trace);
+			}, levels);
 		}
 	}
 
@@ -99,15 +123,22 @@ public class LogControl implements LogControlMBean {
 		if (backend != null) {
 			backend.detach();
 		}
+		if (logFile != null) {
+			logFile.close();
+		}
 	}
 
 	ServerLevels levels() {
 		return levels;
 	}
 
-	/** A line from another process */
+	/** A line from this process or another */
 	void add(long time, Level level, String logger, String thread, String message, String trace) {
 		store.addTraced(time, level, levels.serverOf(thread, message), logger, thread, message, trace);
+		LogFile file = logFile;
+		if (file != null) {
+			file.write(time, level, logger, thread, message, trace);
+		}
 	}
 
 	private void tellProcesses() {
@@ -189,11 +220,7 @@ public class LogControl implements LogControlMBean {
 		Map<String, Object> ret = new LinkedHashMap<>();
 		ret.put("tool", backend == null ? null : backend.toolName());
 		ret.put("problem", problem);
-		Set<String> files = new java.util.LinkedHashSet<>(backend == null ? List.of() : backend.files());
-		if (hub != null) {
-			files.addAll(hub.files());
-		}
-		ret.put("files", files);
+		ret.put("files", logFiles());
 		ret.put("processes", hub == null ? 0 : hub.processes());
 		ret.put("last", store.lastSeq());
 		ret.put("names", names);
@@ -201,6 +228,67 @@ public class LogControl implements LogControlMBean {
 		levels.chosen().forEach((server, level) -> chosen.put(server, word(level)));
 		ret.put("levels", chosen);
 		return json(ret);
+	}
+
+	/** @return the log files the servers' lines are written to */
+	private Set<String> logFiles() {
+		Set<String> ret = new java.util.LinkedHashSet<>();
+		LogFile own = logFile;
+		if (own != null) {
+			ret.add(own.path());
+		}
+		if (backend != null) {
+			ret.addAll(backend.files());
+		}
+		if (hub != null) {
+			ret.addAll(hub.files());
+		}
+		return ret;
+	}
+
+	/** @return each log file that is there, followed by its older files (name.1 is the newest of those), with sizes */
+	private Map<String, Long> downloadable() {
+		Map<String, Long> ret = new LinkedHashMap<>();
+		for (String name : logFiles()) {
+			try {
+				add(ret, name);
+				for (int i = 1; i <= OLD_FILES && add(ret, name + "." + i); i++) {
+					// until one is missing
+				}
+			} catch (IOException e) {
+				// a file that can't be looked at isn't offered
+			}
+		}
+		return ret;
+	}
+
+	private static boolean add(Map<String, Long> to, String path) throws IOException {
+		FileSource file = FileSource.of(path);
+		if (!file.isFile()) {
+			return false;
+		}
+		to.put(path, file.length());
+		return true;
+	}
+
+	@Override
+	public String files() {
+		List<Map<String, Object>> ret = new ArrayList<>();
+		downloadable().forEach((path, size) -> ret.add(Map.of("path", path, "size", size)));
+		return json(ret);
+	}
+
+	@Override
+	public byte[] read(String path, long offset, int length) {
+		// only the log files: the path comes from a request
+		if (!downloadable().containsKey(path)) {
+			throw new IllegalArgumentException("There is no such log file");
+		}
+		try (InputStream in = FileSource.of(path).getInputStream(Math.max(0, offset))) {
+			return in.readNBytes(Math.max(0, Math.min(length, MAX_READ)));
+		} catch (IOException e) {
+			throw new IllegalStateException("The log file can't be read: " + e.getMessage());
+		}
 	}
 
 	@Override

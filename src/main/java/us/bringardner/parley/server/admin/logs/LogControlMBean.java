@@ -41,6 +41,21 @@ public interface LogControlMBean {
 	 */
 	String lines(long after, String least, String servers, String text);
 
+	/** The most {@link #read} returns at once */
+	int MAX_READ = 256 * 1024;
+
+	/** @return {@code [{"path","size"}]}: the log files that can be read, each followed by its older files */
+	String files();
+
+	/**
+	 * @param path   one that {@link #files()} lists
+	 * @param offset where to start
+	 * @param length at most this many bytes, and never more than {@link #MAX_READ}
+	 * @return them; none at the end of the file
+	 * @throws IllegalArgumentException if the path is not one of the log files
+	 */
+	byte[] read(String path, long offset, int length);
+
 	/**
 	 * @param server a server's name
 	 * @param level  error, warn, info or debug; empty to go back to the logging tool's configuration

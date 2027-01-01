@@ -2,6 +2,13 @@
 
 ## parley-server-admin 2.0.0 (unreleased)
 
+### Added (2026-12-31: a log file, and downloading log files)
+
+- The setting `parley.admin.logFile` names a file that the lines of the Logs page are written to, those of servers
+  in their own Java process included. It is renamed and a new one started at `parley.admin.logFileMaxSize` (10M),
+  and `parley.admin.logFileCount` (5) old ones are kept.
+- The Logs page lists the log files and their older ones, each with a **Download** button.
+
 ### Changed (2026-12-30: the sign in page)
 
 - Signed out, the page is a narrow form in the middle, as the other Parley sign in pages are.

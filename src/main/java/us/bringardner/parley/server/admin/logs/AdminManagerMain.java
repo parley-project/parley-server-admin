@@ -29,6 +29,7 @@ import javax.management.ObjectName;
 import javax.management.StandardMBean;
 
 import us.bringardner.parley.files.FileSource;
+import us.bringardner.parley.logging.ParleyLogger;
 import us.bringardner.parley.net.server.ServerMain;
 import us.bringardner.parley.net.server.ServerManager;
 import us.bringardner.parley.net.server.ServerManagerMain;
@@ -39,6 +40,13 @@ import us.bringardner.parley.net.server.ServerManagerMain;
  * that starts it names this class instead of {@code ServerManagerMain} to have the Logs page.
  */
 public class AdminManagerMain {
+
+	/** The file the lines of the Logs page are written to; none when empty */
+	public static final String PROPERTY_LOG_FILE = "parley.admin.logFile";
+	/** The size at which it is renamed and a new one started, such as 10M (the default) */
+	public static final String PROPERTY_LOG_FILE_MAX_SIZE = "parley.admin.logFileMaxSize";
+	/** How many old files are kept, 5 by default */
+	public static final String PROPERTY_LOG_FILE_COUNT = "parley.admin.logFileCount";
 
 	public static void main(String[] args) throws Exception {
 		// --version and the manager's one-time commands run nothing
@@ -53,6 +61,7 @@ public class AdminManagerMain {
 		try {
 			LogControl control = new LogControl(LogControl.backendFor(System.getLogger(AdminManagerMain.class.getName())),
 					AdminManagerMain::serverNames, () -> System.getProperty(ServerManagerMain.PROPERTY_DATA_STORE, ""));
+			writeFile(control);
 			control.start();
 			ManagementFactory.getPlatformMBeanServer().registerMBean(new StandardMBean(control, LogControlMBean.class),
 					new ObjectName(LogControlMBean.OBJECT_NAME));
@@ -65,6 +74,33 @@ public class AdminManagerMain {
 	}
 
 	/**
+	 * Write the lines to the file the setting {@value #PROPERTY_LOG_FILE} names, when there is one. The settings file
+	 * is preferred to a system property, so what a service's start line names can be changed, or turned off with an
+	 * empty value.
+	 */
+	private static void writeFile(LogControl control) {
+		try {
+			String path = setting(PROPERTY_LOG_FILE, "");
+			if (path.isEmpty()) {
+				return;
+			}
+			long size = ParleyLogger.parseSize(setting(PROPERTY_LOG_FILE_MAX_SIZE, "10M"));
+			int count = Integer.parseInt(setting(PROPERTY_LOG_FILE_COUNT, "5"));
+			control.writeTo(path, size, count);
+		} catch (IOException | RuntimeException e) {
+			System.err.println("The log file is not being written: " + e);
+		}
+	}
+
+	private static String setting(String name, String otherwise) throws IOException {
+		String ret = fromSettingsFile(name);
+		if (ret == null) {
+			ret = System.getProperty(name, otherwise);
+		}
+		return ret.trim();
+	}
+
+	/**
 	 * Servers with a VM name run in their own Java process: give each one the agent that sends its lines here, through the
 	 * manager's setting for the Java options of every such process. A value a deployer gave that setting is kept.
 	 */
@@ -74,6 +110,9 @@ public class AdminManagerMain {
 			if (given == null) {
 				// ServerManagerMain reads its settings file later, and only for what is not set by then
 				given = fromSettingsFile(ServerManagerMain.PROPERTY_JAVA_OPTIONS);
+				if (given == null) {
+					given = "";
+				}
 			}
 			String agent = '"' + control.startHub().javaOption() + '"';
 			System.setProperty(ServerManagerMain.PROPERTY_JAVA_OPTIONS,
@@ -83,16 +122,17 @@ public class AdminManagerMain {
 		}
 	}
 
+	/** @return the value in the settings file; null when it has none */
 	private static String fromSettingsFile(String name) throws IOException {
 		FileSource file = ServerMain.confDir().getChild(ServerManagerMain.SETTINGS_FILE);
 		if (!file.exists()) {
-			return "";
+			return null;
 		}
 		Properties p = new Properties();
 		try (InputStreamReader in = new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8)) {
 			p.load(in);
 		}
-		return p.getProperty(name, "");
+		return p.getProperty(name);
 	}
 
 	/**
